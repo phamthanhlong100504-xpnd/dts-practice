@@ -14,6 +14,8 @@ public record ExamResultResponse(
         Integer wrongCount,
         Integer score,
         Boolean passed,
+        String mode,
+        Integer durationMinutes,
         List<Map<String, Object>> answers,
         Instant startedAt,
         Instant completedAt
