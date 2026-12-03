@@ -131,4 +131,46 @@ class LicenseCatalogServiceTest {
         // Quy tắc thi vẫn đến từ ExamMatrix.
         assertEquals(25, a1.totalQuestions());
     }
+
+    @Test
+    void keepsBankCountsValidWhenExtraCustomPublishedQuestionsExist() {
+        Map<String, List<Integer>> chapters = Map.of(
+                "A1", List.of(100, 10, 15, 0, 90, 35),
+                "A", List.of(100, 10, 15, 0, 90, 35),
+                "B1", List.of(110, 10, 15, 2, 128, 35)
+        );
+
+        when(repository.countByBankVersionAndLicenseClass(anyString(), anyString()))
+                .thenAnswer(call -> {
+                    String license = call.getArgument(1);
+                    return ("B1".equals(license) ? 300L : (chapters.containsKey(license) ? 250L : 600L)) + 1L;
+                });
+
+        when(repository.countByBankVersionAndChapterAndLicenseClass(anyString(), anyInt(), anyString()))
+                .thenAnswer(call -> {
+                    int chapter = call.getArgument(1);
+                    String license = call.getArgument(2);
+                    return (long) chapters.getOrDefault(license, List.of(180, 25, 58, 37, 185, 115))
+                            .get(chapter - 1);
+                });
+
+        when(repository.findCriticalByBankVersionAndLicenseClass(anyString(), anyString()))
+                .thenAnswer(call -> {
+                    String license = call.getArgument(1);
+                    int count = "B1".equals(license) ? 30 : ("A1".equals(license) || "A".equals(license) ? 20 : 60);
+                    List<Question> result = new ArrayList<>();
+                    for (int i = 0; i < count; i++) {
+                        Question question = new Question();
+                        question.setChapter(1);
+                        question.setIsCritical(true);
+                        question.setApplicableLicenses(List.of(license));
+                        result.add(question);
+                    }
+                    return result;
+                });
+
+        List<LicenseCatalogItemResponse> catalog = service.getCatalog();
+        assertTrue(catalog.stream().allMatch(LicenseCatalogItemResponse::bankCountsMatch));
+        assertTrue(catalog.stream().allMatch(LicenseCatalogItemResponse::examAvailable));
+    }
 }
