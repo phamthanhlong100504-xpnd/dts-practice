@@ -49,6 +49,10 @@ public class PresetExamSet {
     @Column(name = "display_order", nullable = false)
     private Integer displayOrder;
 
+    @Column(name = "has_missing_questions", nullable = false)
+    @Builder.Default
+    private boolean hasMissingQuestions = false;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

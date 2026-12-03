@@ -3,12 +3,14 @@ package com.dts.practice.service;
 import com.dts.practice.dto.response.ExamSessionResponse;
 import com.dts.practice.entity.Exam;
 import com.dts.practice.entity.ExamAnswer;
+import com.dts.practice.entity.Question;
 import com.dts.practice.enums.ExamStatus;
 import com.dts.practice.exception.BusinessException;
 import com.dts.practice.repository.ExamAnswerRepository;
 import com.dts.practice.repository.ExamRepository;
+import com.dts.practice.repository.QuestionRepository;
 import com.dts.practice.security.JwtUserDetails;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,11 +20,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class ExamRetryService {
 
     private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
@@ -32,6 +35,22 @@ public class ExamRetryService {
     private final ExamRepository examRepository;
     private final ExamAnswerRepository examAnswerRepository;
     private final ExamService examService;
+    private QuestionRepository questionRepository;
+
+    public ExamRetryService(
+            ExamRepository examRepository,
+            ExamAnswerRepository examAnswerRepository,
+            ExamService examService
+    ) {
+        this.examRepository = examRepository;
+        this.examAnswerRepository = examAnswerRepository;
+        this.examService = examService;
+    }
+
+    @Autowired(required = false)
+    public void setQuestionRepository(QuestionRepository questionRepository) {
+        this.questionRepository = questionRepository;
+    }
 
     @Transactional
     public ExamSessionResponse retryExam(UUID sourceExamId, JwtUserDetails user) {
@@ -105,11 +124,22 @@ public class ExamRetryService {
             throw error;
         }
 
+        Map<Integer, Question> questionsById = questionRepository != null
+                ? questionRepository.findAllById(questionIds).stream()
+                        .collect(Collectors.toMap(Question::getId, q -> q))
+                : Map.of();
+
         Exam savedRetry = retry;
         List<ExamAnswer> newAnswers = questionIds.stream()
                 .map(questionId -> ExamAnswer.builder()
                         .exam(savedRetry)
                         .questionId(questionId)
+                        .questionSnapshot(
+                                QuestionSnapshotHelper.encode(
+                                        null,
+                                        questionsById.get(questionId)
+                                )
+                        )
                         .flagged(false)
                         .build())
                 .toList();

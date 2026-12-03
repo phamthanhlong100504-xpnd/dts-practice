@@ -2,6 +2,8 @@ package com.dts.practice.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
@@ -41,6 +43,10 @@ public class ExamAnswer {
 
     @Column(name = "is_flagged", nullable = false)
     private boolean flagged;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "question_snapshot", columnDefinition = "JSONB")
+    private String questionSnapshot;
 
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)

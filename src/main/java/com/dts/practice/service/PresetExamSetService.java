@@ -260,11 +260,17 @@ public class PresetExamSetService {
             throw error;
         }
 
+        Map<Integer, Question> questionsById = validated.questions().stream()
+                .collect(java.util.stream.Collectors.toMap(Question::getId, q -> q));
+
         for (Integer questionId : questionIds) {
             examAnswerRepository.save(
                     ExamAnswer.builder()
                             .exam(exam)
                             .questionId(questionId)
+                            .questionSnapshot(
+                                    QuestionSnapshotHelper.encode(null, questionsById.get(questionId))
+                            )
                             .build()
             );
         }

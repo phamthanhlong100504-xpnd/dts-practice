@@ -192,15 +192,6 @@ public class ExamService {
             throw error;
         }
 
-        for (Integer questionId : selectedIds) {
-            examAnswerRepository.save(
-                    ExamAnswer.builder()
-                            .exam(exam)
-                            .questionId(questionId)
-                            .build()
-            );
-        }
-
         List<Question> questions =
                 questionRepository.findAllById(selectedIds);
 
@@ -211,6 +202,21 @@ public class ExamService {
                                 question -> question
                         )
                 );
+
+        for (Integer questionId : selectedIds) {
+            examAnswerRepository.save(
+                    ExamAnswer.builder()
+                            .exam(exam)
+                            .questionId(questionId)
+                            .questionSnapshot(
+                                    QuestionSnapshotHelper.encode(
+                                            objectMapper,
+                                            byId.get(questionId)
+                                    )
+                            )
+                            .build()
+            );
+        }
 
         Exam savedExam = exam;
 
@@ -376,8 +382,10 @@ public class ExamService {
                 );
 
         Map<Integer, String> selectedAnswers = new LinkedHashMap<>();
+        Map<Integer, ExamAnswer> answersById = new LinkedHashMap<>();
 
         for (ExamAnswer answer : answers) {
+            answersById.put(answer.getQuestionId(), answer);
             if (answer.getSelectedAnswer() != null) {
                 selectedAnswers.put(
                         answer.getQuestionId(),
@@ -404,7 +412,11 @@ public class ExamService {
                         .map(id ->
                                 toSessionQuestion(
                                         exam,
-                                        byId.get(id)
+                                        QuestionSnapshotHelper.resolve(
+                                                objectMapper,
+                                                answersById.get(id),
+                                                byId.get(id)
+                                        )
                                 )
                         )
                         .toList();
@@ -499,13 +511,14 @@ public class ExamService {
                         )
                 );
 
-        Question question =
-                questionRepository.findById(questionId)
-                        .orElseThrow(
-                                () -> BusinessException.notFound(
-                                        "Question not found"
-                                )
-                        );
+        Question question = QuestionSnapshotHelper.resolve(
+                objectMapper,
+                answer,
+                questionRepository.findById(questionId).orElse(null)
+        );
+        if (question == null) {
+            throw BusinessException.notFound("Question not found");
+        }
 
         validateAnswerOption(question, request.selectedAnswer());
 
@@ -1078,7 +1091,11 @@ public class ExamService {
 
         for (Integer questionId : exam.getQuestionIds()) {
             ExamAnswer answer = answersById.get(questionId);
-            Question question = byId.get(questionId);
+            Question question = QuestionSnapshotHelper.resolve(
+                    objectMapper,
+                    answer,
+                    byId.get(questionId)
+            );
 
             if (answer == null || question == null) {
                 throw BusinessException.conflict(
