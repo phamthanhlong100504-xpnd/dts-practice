@@ -1,0 +1,200 @@
+package com.dts.practice.service;
+
+import com.dts.practice.adminpresets.AdminPresetModels.ChapterPickItem;
+import com.dts.practice.adminpresets.AdminPresetModels.PickRandomRequest;
+import com.dts.practice.adminpresets.AdminPresetService;
+import com.dts.practice.dto.event.TheoryContentSyncEvent;
+import com.dts.practice.entity.PresetExamSet;
+import com.dts.practice.entity.PresetExamSetQuestion;
+import com.dts.practice.entity.Question;
+import com.dts.practice.enums.PresetExamSetStatus;
+import com.dts.practice.exception.BusinessException;
+import com.dts.practice.repository.PresetExamSetQuestionRepository;
+import com.dts.practice.repository.PresetExamSetRepository;
+import com.dts.practice.repository.QuestionRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.CacheManager;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class KafkaContentSyncAndPresetWorkflowTest {
+
+    private static final String BANK = CurrentQuestionBank.currentVersion();
+
+    @Mock private ContentBuilderQuestionClient client;
+    @Mock private QuestionRepository questionRepository;
+    @Mock private PresetExamSetRepository presetExamSetRepository;
+    @Mock private JdbcTemplate jdbcTemplate;
+    @Mock private CacheManager cacheManager;
+
+    private ContentBuilderQuestionSyncService syncService;
+    private PresetExamSetValidator validator;
+
+    @BeforeEach
+    void setUp() {
+        validator = new PresetExamSetValidator(mock(PresetExamSetQuestionRepository.class), questionRepository);
+        syncService = new ContentBuilderQuestionSyncService(
+                client,
+                questionRepository,
+                presetExamSetRepository,
+                validator,
+                jdbcTemplate,
+                new ObjectMapper(),
+                cacheManager
+        );
+    }
+
+    @Test
+    void kafkaQuestionRevisionWhenReferencedArchivesOldInsertsV2AndLinksReplacement() {
+        UUID v1CbId = UUID.randomUUID();
+        UUID v2CbId = UUID.randomUUID();
+        UUID chapterId = UUID.randomUUID();
+
+        Question v1 = Question.builder()
+                .id(42)
+                .chapter(1)
+                .sourceQuestionId(42)
+                .bankVersion(BANK)
+                .contentBuilderQuestionId(v1CbId)
+                .applicableLicenses(List.of("A", "B"))
+                .criticalLicenses(List.of())
+                .isCritical(false)
+                .isActive(true)
+                .questionVersion(1)
+                .build();
+
+        when(questionRepository.findByContentBuilderQuestionId(v2CbId)).thenReturn(Optional.empty());
+        when(questionRepository.findByContentBuilderQuestionId(v1CbId)).thenReturn(Optional.of(v1));
+        when(jdbcTemplate.queryForObject(contains("EXISTS(SELECT 1 FROM exam_answers"), eq(Boolean.class),
+                any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+        when(questionRepository.saveAndFlush(any(Question.class))).thenAnswer(inv -> {
+            Question q = inv.getArgument(0);
+            if (q.getId() == null) {
+                q.setId(705);
+            }
+            return q;
+        });
+
+        TheoryContentSyncEvent event = new TheoryContentSyncEvent(
+                UUID.randomUUID(),
+                "QUESTION_PUBLISHED",
+                Instant.now(),
+                v2CbId,
+                v1CbId,
+                v1CbId,
+                2,
+                BANK,
+                42,
+                "SINGLE_CHOICE",
+                "Nội dung mới v2",
+                List.of(
+                        new TheoryContentSyncEvent.OptionPayload("A", "Đáp án A", false, 0),
+                        new TheoryContentSyncEvent.OptionPayload("B", "Đáp án B", true, 1)
+                ),
+                "B",
+                false,
+                List.of("A", "B"),
+                List.of(),
+                "Giải thích mới",
+                null,
+                chapterId,
+                1,
+                "Chương 1: Khái niệm",
+                "PUBLISHED",
+                null
+        );
+
+        syncService.handleKafkaEvent(event);
+
+        assertFalse(v1.getIsActive());
+        assertNotNull(v1.getDeletedAt());
+        assertEquals(705, v1.getReplacedByQuestionId());
+        verify(questionRepository).save(v1);
+        verify(jdbcTemplate).update(contains("SET has_missing_questions = EXISTS"), eq(BANK));
+    }
+
+    @Test
+    void validatorAllowsFlexibleQuestionCountsAndBlocksInactiveUpdatingPresets() {
+        PresetExamSet flexibleSet = PresetExamSet.builder()
+                .id(UUID.randomUUID())
+                .code("DE_CUSTOM")
+                .licenseClass("A")
+                .bankVersion(BANK)
+                .totalQuestions(2)
+                .durationMinutes(10)
+                .status(PresetExamSetStatus.DRAFT)
+                .build();
+
+        Question active1 = Question.builder()
+                .id(1).chapter(7).bankVersion(BANK).applicableLicenses(List.of("A"))
+                .criticalLicenses(List.of()).isCritical(false).isActive(true).build();
+        Question active2 = Question.builder()
+                .id(2).chapter(7).bankVersion(BANK).applicableLicenses(List.of("A"))
+                .criticalLicenses(List.of()).isCritical(false).isActive(true).build();
+
+        when(questionRepository.findAllById(List.of(1, 2))).thenReturn(List.of(active1, active2));
+
+        var validated = validator.validateDraft(flexibleSet, List.of(
+                PresetExamSetQuestion.builder().presetExamSetId(flexibleSet.getId()).questionOrder(1).questionId(1).build(),
+                PresetExamSetQuestion.builder().presetExamSetId(flexibleSet.getId()).questionOrder(2).questionId(2).build()
+        ));
+        assertEquals(2, validated.questions().size());
+        assertNull(validated.criticalQuestionId());
+
+        active2.setIsActive(false);
+        BusinessException ex = assertThrows(BusinessException.class, () -> validator.validateDraft(flexibleSet, List.of(
+                PresetExamSetQuestion.builder().presetExamSetId(flexibleSet.getId()).questionOrder(1).questionId(1).build(),
+                PresetExamSetQuestion.builder().presetExamSetId(flexibleSet.getId()).questionOrder(2).questionId(2).build()
+        )));
+        assertTrue(ex.getMessage().contains("đang được cập nhật nội dung câu hỏi"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void adminPresetPickRandomSelectsRequestedCountsAndUpdatesTotalQuestions() {
+        JdbcTemplate mockJdbc = mock(JdbcTemplate.class);
+        AdminPresetService adminService = new AdminPresetService(mockJdbc, validator);
+        UUID presetId = UUID.randomUUID();
+        UUID chapterId = UUID.randomUUID();
+
+        var summary = new com.dts.practice.adminpresets.AdminPresetModels.Summary(
+                presetId, presetId, null, "DE_01", "Đề 1", "A", BANK, 1, 25, 19, 1, "DRAFT", 1L, "VALID", Instant.now(), true, false, false
+        );
+
+        when(mockJdbc.query(contains("FROM preset_exam_sets p WHERE p.id = ?"), any(RowMapper.class), eq(presetId)))
+                .thenReturn(List.of(summary));
+        when(mockJdbc.query(contains("content_builder_chapter_id = ?"), any(RowMapper.class), eq(BANK), eq(chapterId), eq("A")))
+                .thenReturn(List.of(10, 11, 12, 13, 14));
+        lenient().when(mockJdbc.query(contains("FROM preset_exam_set_questions pq"), any(RowMapper.class), eq("A"), eq(presetId)))
+                .thenReturn(List.of());
+
+        adminService.pickRandom(
+                presetId,
+                new PickRandomRequest(List.of(new ChapterPickItem(chapterId, 7, 3, false)), true, 15),
+                UUID.randomUUID()
+        );
+
+        verify(mockJdbc).update("DELETE FROM preset_exam_set_questions WHERE preset_exam_set_id = ?", presetId);
+        verify(mockJdbc, times(3)).update(eq("INSERT INTO preset_exam_set_questions(preset_exam_set_id, question_order, question_id) VALUES (?, ?, ?)"),
+                eq(presetId), anyInt(), anyInt());
+        verify(mockJdbc).update(contains("SET total_questions = ?"), eq(3), eq(presetId));
+    }
+}

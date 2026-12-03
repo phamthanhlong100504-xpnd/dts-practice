@@ -37,6 +37,14 @@ spring:
       properties:
         spring.json.trusted.packages: "com.dts.identity.*,com.dts.practice.dto.event,java.util,java.lang"
 
+practice:
+  question-sync:
+    enabled: ${PRACTICE_QUESTION_SYNC_ENABLED:false}
+
+content-builder:
+  kafka:
+    theory-sync-topic: ${CONTENT_BUILDER_THEORY_SYNC_TOPIC:dts.content-builder.theory-sync.v1}
+
 server:
   port: ${SERVER_PORT:8087}
   shutdown: graceful

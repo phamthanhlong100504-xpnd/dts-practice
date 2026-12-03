@@ -75,21 +75,38 @@ public class PresetExamSetService {
         List<UUID> setIds = sets.stream()
                 .map(PresetExamSet::getId)
                 .toList();
+        List<UUID> logicalIds = sets.stream()
+                .map(PresetExamSet::getLogicalSetId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+
+        Map<UUID, UUID> versionToLogical = new HashMap<>();
+        List<UUID> allAttemptSetIds = new ArrayList<>(setIds);
+        if (!logicalIds.isEmpty()) {
+            List<PresetExamSet> relatedVersions = presetExamSetRepository.findByLogicalSetIdIn(logicalIds);
+            for (PresetExamSet version : relatedVersions) {
+                if (version.getLogicalSetId() != null) {
+                    versionToLogical.put(version.getId(), version.getLogicalSetId());
+                }
+                if (!allAttemptSetIds.contains(version.getId())) {
+                    allAttemptSetIds.add(version.getId());
+                }
+            }
+        }
 
         List<Exam> attempts = presetExamAttemptRepository
                 .findByUserIdAndPresetExamSetIdInAndBankVersionOrderByStartedAtDesc(
                         userId,
-                        setIds,
+                        allAttemptSetIds,
                         CURRENT_BANK
                 );
 
-        Map<UUID, List<Exam>> attemptsBySet = new HashMap<>();
+        Map<UUID, List<Exam>> attemptsByLogical = new HashMap<>();
         for (Exam attempt : attempts) {
-            attemptsBySet
-                    .computeIfAbsent(
-                            attempt.getPresetExamSetId(),
-                            ignored -> new ArrayList<>()
-                    )
+            UUID logicalKey = versionToLogical.getOrDefault(attempt.getPresetExamSetId(), attempt.getPresetExamSetId());
+            attemptsByLogical
+                    .computeIfAbsent(logicalKey, ignored -> new ArrayList<>())
                     .add(attempt);
         }
 
@@ -97,7 +114,10 @@ public class PresetExamSetService {
                 .map(set -> toItem(
                         userId,
                         set,
-                        attemptsBySet.getOrDefault(set.getId(), List.of())
+                        attemptsByLogical.getOrDefault(
+                                set.getLogicalSetId() != null ? set.getLogicalSetId() : set.getId(),
+                                List.of()
+                        )
                 ))
                 .toList();
 
@@ -415,7 +435,9 @@ public class PresetExamSetService {
                 set.getDisplayOrder(),
                 userStatus,
                 attempts.size(),
-                latestAttempt
+                latestAttempt,
+                set.isHasMissingQuestions(),
+                set.isHasMissingQuestions() ? "Đang cập nhật câu hỏi" : null
         );
     }
 

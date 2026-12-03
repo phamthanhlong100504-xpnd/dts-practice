@@ -20,8 +20,27 @@ public record PresetExamSetListResponse(
             int order,
             String userStatus,
             int attemptCount,
-            LatestAttempt latestAttempt
-    ) {}
+            LatestAttempt latestAttempt,
+            boolean hasMissingQuestions,
+            String availabilityMessage
+    ) {
+        public Item(
+                UUID id,
+                String code,
+                String title,
+                String licenseClass,
+                int totalQuestions,
+                int durationSeconds,
+                String status,
+                int order,
+                String userStatus,
+                int attemptCount,
+                LatestAttempt latestAttempt
+        ) {
+            this(id, code, title, licenseClass, totalQuestions, durationSeconds,
+                    status, order, userStatus, attemptCount, latestAttempt, false, null);
+        }
+    }
 
     public record LatestAttempt(
             UUID sessionId,

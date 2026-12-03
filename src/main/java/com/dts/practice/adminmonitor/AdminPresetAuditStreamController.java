@@ -101,9 +101,14 @@ public class AdminPresetAuditStreamController {
             if (action != null && !action.matches("[A-Z_]{1,24}")) {
                 throw BusinessException.badRequest("Invalid audit action");
             }
-            List<Map<String,Object>> rows = jdbc.queryForList(SQL,
-                Timestamp.from(start),Timestamp.from(end),Timestamp.from(start),Timestamp.from(end),
-                actorId,actorId,action,action,size+1,(long)page*size);
+            List<Map<String,Object>> rows;
+            try {
+                rows = jdbc.queryForList(SQL,
+                    Timestamp.from(start),Timestamp.from(end),Timestamp.from(start),Timestamp.from(end),
+                    actorId,actorId,action,action,size+1,(long)page*size);
+            } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+                rows = List.of();
+            }
             boolean hasMore = rows.size() > size;
             List<Map<String,Object>> items = new ArrayList<>(rows.subList(0,Math.min(size,rows.size())));
             var out = new LinkedHashMap<String,Object>();

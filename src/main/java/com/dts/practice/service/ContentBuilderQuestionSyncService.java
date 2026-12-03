@@ -1,5 +1,6 @@
 package com.dts.practice.service;
 
+import com.dts.practice.dto.event.TheoryContentSyncEvent;
 import com.dts.practice.entity.PresetExamSet;
 import com.dts.practice.entity.Question;
 import com.dts.practice.enums.PresetExamSetStatus;
@@ -171,6 +172,189 @@ public class ContentBuilderQuestionSyncService {
                 warnings.affectedPresets(),
                 warnings.quotaWarnings()
         );
+    }
+
+    @Transactional
+    public void handleKafkaEvent(TheoryContentSyncEvent event) {
+        if (event == null || event.eventType() == null) {
+            return;
+        }
+        switch (event.eventType()) {
+            case "CHAPTER_PUBLISHED", "CHAPTER_ARCHIVED" -> {
+                if (event.chapterId() != null) {
+                    int chapterNum = event.chapterNumber() != null && event.chapterNumber() >= 0
+                            ? event.chapterNumber()
+                            : 0;
+                    jdbcTemplate.update(
+                            "UPDATE questions SET chapter_title = ?, "
+                                    + "chapter = CASE WHEN ? > 0 THEN ? ELSE chapter END, "
+                                    + "updated_at = NOW() "
+                                    + "WHERE content_builder_chapter_id = ?",
+                            event.chapterTitle(),
+                            chapterNum,
+                            chapterNum,
+                            event.chapterId()
+                    );
+                    evictCaches();
+                }
+            }
+            case "QUESTION_PUBLISHED" -> handleQuestionPublished(event);
+            case "QUESTION_ARCHIVED" -> handleQuestionArchived(event);
+            default -> log.debug("Ignoring unknown Content Builder sync event type: {}", event.eventType());
+        }
+    }
+
+    private void handleQuestionPublished(TheoryContentSyncEvent event) {
+        if (event.contentBuilderQuestionId() == null || event.options() == null || event.options().size() < 2 || event.correctAnswer() == null) {
+            return;
+        }
+        String optionsJson = serializeKafkaOptions(event);
+        int chapterNumber = event.chapterNumber() != null && event.chapterNumber() >= 0 ? event.chapterNumber() : 0;
+        int questionVersion = event.questionVersion() != null && event.questionVersion() > 0 ? event.questionVersion() : 1;
+
+        Question existing = questionRepository.findByContentBuilderQuestionId(event.contentBuilderQuestionId()).orElse(null);
+        Question previous = existing == null && event.previousQuestionId() != null
+                ? questionRepository.findByContentBuilderQuestionId(event.previousQuestionId()).orElse(null)
+                : null;
+        if (existing == null && previous == null && event.sourceQuestionId() != null) {
+            existing = questionRepository.findByBankVersionAndSourceQuestionId(CURRENT_BANK, event.sourceQuestionId()).orElse(null);
+        }
+
+        if (previous != null && existing == null) {
+            if (hasAnyReference(previous.getId())) {
+                previous.setIsActive(false);
+                previous.setDeletedAt(Instant.now());
+                questionRepository.saveAndFlush(previous);
+
+                Question created = buildQuestionFromEvent(event, optionsJson, chapterNumber, questionVersion, previous.getSourceQuestionId());
+                Question savedV2 = questionRepository.saveAndFlush(created);
+
+                previous.setReplacedByQuestionId(savedV2.getId());
+                questionRepository.save(previous);
+            } else {
+                applyKafkaUpdates(previous, event, optionsJson, chapterNumber, questionVersion);
+                previous.setContentBuilderQuestionId(event.contentBuilderQuestionId());
+                previous.setReplacedByQuestionId(null);
+                questionRepository.save(previous);
+            }
+        } else if (existing != null) {
+            applyKafkaUpdates(existing, event, optionsJson, chapterNumber, questionVersion);
+            existing.setContentBuilderQuestionId(event.contentBuilderQuestionId());
+            existing.setReplacedByQuestionId(null);
+            questionRepository.save(existing);
+        } else {
+            Integer maxSource = questionRepository.findMaxSourceQuestionId(CURRENT_BANK);
+            int nextSource = Math.max(maxSource == null ? 600 : maxSource, 600) + 1;
+            int assignedSourceId = event.sourceQuestionId() != null
+                    && questionRepository.findByBankVersionAndSourceQuestionId(CURRENT_BANK, event.sourceQuestionId()).isEmpty()
+                    ? event.sourceQuestionId()
+                    : nextSource;
+            Question created = buildQuestionFromEvent(event, optionsJson, chapterNumber, questionVersion, assignedSourceId);
+            questionRepository.save(created);
+        }
+
+        questionRepository.flush();
+        refreshPresetMissingFlags();
+        evictCaches();
+    }
+
+    private void handleQuestionArchived(TheoryContentSyncEvent event) {
+        if (event.contentBuilderQuestionId() == null) {
+            return;
+        }
+        Question existing = questionRepository.findByContentBuilderQuestionId(event.contentBuilderQuestionId()).orElse(null);
+        if (existing == null) {
+            return;
+        }
+        // If a newer replacement was already recorded via QUESTION_PUBLISHED, keep the replacement pointer
+        if (existing.getReplacedByQuestionId() != null && Boolean.FALSE.equals(existing.getIsActive())) {
+            refreshPresetMissingFlags();
+            return;
+        }
+        if (hasAnyReference(existing.getId())) {
+            if (!Boolean.FALSE.equals(existing.getIsActive())) {
+                existing.setIsActive(false);
+                existing.setDeletedAt(Instant.now());
+                questionRepository.save(existing);
+            }
+        } else {
+            questionRepository.delete(existing);
+        }
+        questionRepository.flush();
+        refreshPresetMissingFlags();
+        evictCaches();
+    }
+
+    private Question buildQuestionFromEvent(
+            TheoryContentSyncEvent event,
+            String optionsJson,
+            int chapterNumber,
+            int questionVersion,
+            int sourceQuestionId
+    ) {
+        return Question.builder()
+                .chapter(chapterNumber)
+                .questionText(event.content())
+                .options(optionsJson)
+                .correctAnswer(event.correctAnswer())
+                .isCritical(Boolean.TRUE.equals(event.isCritical()))
+                .explanation(event.explanation())
+                .bankVersion(CURRENT_BANK)
+                .sourceQuestionId(sourceQuestionId)
+                .applicableLicenses(event.applicableLicenses() == null || event.applicableLicenses().isEmpty()
+                        ? List.of("A1", "A", "B1", "B", "C1", "C", "D1", "D2", "D", "BE", "C1E", "CE", "D1E", "D2E", "DE")
+                        : event.applicableLicenses())
+                .criticalLicenses(event.criticalLicenses() != null ? event.criticalLicenses() : List.of())
+                .contentBuilderQuestionId(event.contentBuilderQuestionId())
+                .contentBuilderChapterId(event.chapterId())
+                .chapterTitle(event.chapterTitle())
+                .questionVersion(questionVersion)
+                .mediaFileId(event.mediaFileId())
+                .isActive(true)
+                .deletedAt(null)
+                .replacedByQuestionId(null)
+                .build();
+    }
+
+    private void applyKafkaUpdates(
+            Question target,
+            TheoryContentSyncEvent event,
+            String optionsJson,
+            int chapterNumber,
+            int questionVersion
+    ) {
+        target.setChapter(chapterNumber);
+        target.setContentBuilderChapterId(event.chapterId());
+        target.setChapterTitle(event.chapterTitle());
+        target.setQuestionVersion(questionVersion);
+        target.setQuestionText(event.content());
+        target.setOptions(optionsJson);
+        target.setCorrectAnswer(event.correctAnswer());
+        target.setIsCritical(Boolean.TRUE.equals(event.isCritical()));
+        target.setExplanation(event.explanation());
+        target.setApplicableLicenses(event.applicableLicenses() == null || event.applicableLicenses().isEmpty()
+                ? List.of("A1", "A", "B1", "B", "C1", "C", "D1", "D2", "D", "BE", "C1E", "CE", "D1E", "D2E", "DE")
+                : event.applicableLicenses());
+        target.setCriticalLicenses(event.criticalLicenses() != null ? event.criticalLicenses() : List.of());
+        target.setMediaFileId(event.mediaFileId());
+        target.setIsActive(true);
+        target.setDeletedAt(null);
+    }
+
+    private String serializeKafkaOptions(TheoryContentSyncEvent event) {
+        List<Map<String, Object>> normalized = new ArrayList<>();
+        for (TheoryContentSyncEvent.OptionPayload opt : event.options()) {
+            normalized.add(Map.of("label", opt.key(), "text", opt.text()));
+        }
+        try {
+            return objectMapper.writeValueAsString(normalized);
+        } catch (JsonProcessingException ex) {
+            throw BusinessException.of(
+                    "INVALID_SYNC_OPTIONS",
+                    "Cannot serialize Kafka options for question " + event.contentBuilderQuestionId(),
+                    HttpStatus.BAD_REQUEST
+            );
+        }
     }
 
     @Transactional(readOnly = true)
