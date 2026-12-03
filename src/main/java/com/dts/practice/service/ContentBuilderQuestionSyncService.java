@@ -70,6 +70,13 @@ public class ContentBuilderQuestionSyncService {
             }
         }
 
+        Set<UUID> remoteCbIds = new HashSet<>();
+        for (RemoteQuestion item : remote.questions()) {
+            if (item.contentBuilderQuestionId() != null) {
+                remoteCbIds.add(item.contentBuilderQuestionId());
+            }
+        }
+
         Set<UUID> seenCbIds = new HashSet<>();
         int inserted = 0;
         int updated = 0;
@@ -83,7 +90,8 @@ public class ContentBuilderQuestionSyncService {
             Question target = byCbId.get(item.contentBuilderQuestionId());
             if (target == null && item.sourceQuestionId() != null) {
                 Question matchedBySource = bySourceId.get(item.sourceQuestionId());
-                if (matchedBySource != null && matchedBySource.getContentBuilderQuestionId() == null) {
+                if (matchedBySource != null && (matchedBySource.getContentBuilderQuestionId() == null
+                        || !remoteCbIds.contains(matchedBySource.getContentBuilderQuestionId()))) {
                     target = matchedBySource;
                 }
             }

@@ -100,4 +100,4 @@ jobs:
             docker compose up -d
             docker compose ps -a
             docker logs dts-practice-service --tail 50 || true
-            docker image prune -a -f
+            docker image prune -a -f || true

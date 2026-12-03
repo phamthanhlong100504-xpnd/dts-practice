@@ -231,6 +231,60 @@ class ContentBuilderQuestionSyncServiceTest {
     }
 
     @Test
+    void syncCurrentBank_rebindsSeededLegacyContentBuilderUuidBySourceQuestionIdWithoutDuplication() {
+        UUID seededPlaceholderUuid = UUID.randomUUID();
+        UUID actualContentBuilderUuid = UUID.randomUUID();
+
+        Question seededQuestion = Question.builder()
+                .id(601)
+                .chapter(1)
+                .questionText("Old seeded text")
+                .options("[{\"label\":\"A\",\"text\":\"Old\"}]")
+                .correctAnswer("A")
+                .isCritical(false)
+                .explanation("Old exp")
+                .bankVersion(CURRENT_BANK)
+                .sourceQuestionId(1)
+                .applicableLicenses(List.of("B"))
+                .criticalLicenses(List.of())
+                .contentBuilderQuestionId(seededPlaceholderUuid)
+                .isActive(true)
+                .build();
+
+        RemoteQuestion remoteItem = new RemoteQuestion(
+                actualContentBuilderUuid,
+                1,
+                1,
+                "Synced from CB",
+                List.of(new RemoteOption("A", "Option A")),
+                "A",
+                false,
+                List.of("B"),
+                List.of(),
+                "Synced exp",
+                null
+        );
+
+        when(client.fetchCatalog(CURRENT_BANK))
+                .thenReturn(new RemoteBank(CURRENT_BANK, List.of(remoteItem)));
+        when(questionRepository.findByBankVersion(CURRENT_BANK))
+                .thenReturn(List.of(seededQuestion));
+        when(questionRepository.save(any(Question.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(cacheManager.getCacheNames()).thenReturn(List.of());
+
+        SyncReport report = syncService.syncCurrentBank();
+
+        assertThat(report.inserted()).isZero();
+        assertThat(report.updated()).isEqualTo(1);
+        assertThat(report.deleted()).isZero();
+        assertThat(report.deactivated()).isZero();
+        assertThat(seededQuestion.getContentBuilderQuestionId()).isEqualTo(actualContentBuilderUuid);
+        assertThat(seededQuestion.getQuestionText()).isEqualTo("Synced from CB");
+        assertThat(seededQuestion.getIsActive()).isTrue();
+    }
+
+    @Test
     void questionSnapshotHelper_preservesOriginalContentAfterLiveMutationAndDeactivation() {
         UUID mediaId = UUID.randomUUID();
         Question original = Question.builder()
