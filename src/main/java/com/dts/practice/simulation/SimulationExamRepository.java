@@ -45,14 +45,48 @@ public class SimulationExamRepository {
     record Receipt(UUID session,String kind,String hash,String response) {}
     Optional<Receipt> receipt(UUID user,UUID event){return jdbc.query("SELECT session_id,kind,request_sha256,response_json::text FROM simulation_exam_events WHERE user_id=? AND event_id=?",(r,n)->new Receipt(r.getObject(1,UUID.class),r.getString(2),r.getString(3),r.getString(4)),user,event).stream().findFirst();}
     void receipt(UUID user,UUID event,UUID session,String kind,String hash,Session view,Instant now){jdbc.update("INSERT INTO simulation_exam_events(user_id,event_id,session_id,kind,request_sha256,response_json,created_at) VALUES(?,?,?,?,?,?::jsonb,?)",user,event,session,kind,hash,encode(view),time(now));}
-    void result(Row r,Result result){jdbc.update("INSERT INTO simulation_exam_results(session_id,total_score,passing_score,policy_version,passed,result_status,result_json,completed_at) VALUES(?,?,?,?,?,?,?::jsonb,?)",r.id,result.totalScore(),r.passingScore,r.policyVersion,result.passed(),result.resultStatus(),encode(result),time(r.completed));}
-    Result result(UUID session){return jdbc.query("SELECT result_json::text FROM simulation_exam_results WHERE session_id=?",(r,n)->decode(r.getString(1),Result.class),session).stream().findFirst().orElseThrow(()->SimulationExamFailure.conflict("NOT_COMPLETED","Submit all ten completed videos first"));}
+    private volatile Boolean embeddedResults;
+
+    private boolean hasEmbeddedResults() {
+        Boolean cached = embeddedResults;
+        if (cached != null) {
+            return cached;
+        }
+        boolean supported = Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='simulation_exam_sessions' AND column_name='result_json')",
+                Boolean.class
+        ));
+        embeddedResults = supported;
+        return supported;
+    }
+
+    void result(Row r,Result result){
+        if (hasEmbeddedResults()) {
+            jdbc.update(
+                    "UPDATE simulation_exam_sessions SET total_score=?,passing_score=?,policy_version=?,passed=?,result_status=?,result_json=?::jsonb,result_completed_at=? WHERE id=? AND user_id=?",
+                    result.totalScore(), r.passingScore, r.policyVersion, result.passed(), result.resultStatus(), encode(result), time(r.completed), r.id, r.user
+            );
+            return;
+        }
+        jdbc.update("INSERT INTO simulation_exam_results(session_id,total_score,passing_score,policy_version,passed,result_status,result_json,completed_at) VALUES(?,?,?,?,?,?,?::jsonb,?)",r.id,result.totalScore(),r.passingScore,r.policyVersion,result.passed(),result.resultStatus(),encode(result),time(r.completed));
+    }
+
+    Result result(UUID session){
+        String sql = hasEmbeddedResults()
+                ? "SELECT result_json::text FROM simulation_exam_sessions WHERE id=? AND (total_score IS NOT NULL OR result_status IS NOT NULL)"
+                : "SELECT result_json::text FROM simulation_exam_results WHERE session_id=?";
+        return jdbc.query(sql,(r,n)->decode(r.getString(1),Result.class),session).stream().findFirst().orElseThrow(()->SimulationExamFailure.conflict("NOT_COMPLETED","Submit all ten completed videos first"));
+    }
+
     String encode(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new IllegalStateException("Cannot encode simulation exam data");}}
     <T>T decode(String value,Class<T> type){try{return json.readValue(value,type);}catch(Exception e){throw new IllegalStateException("Invalid stored simulation exam data");}}
     record Latest(UUID sessionId,int score,boolean passed,Instant completedAt) {}
     Map<UUID,Latest> latestPresets(UUID user) {
         var result=new HashMap<UUID,Latest>();
-        jdbc.query("SELECT DISTINCT ON (s.preset_version_id) s.preset_version_id,s.id,r.total_score,r.passed,s.completed_at FROM simulation_exam_sessions s JOIN simulation_exam_results r ON r.session_id=s.id WHERE s.user_id=? AND s.mode='PRESET' AND s.status='COMPLETED' ORDER BY s.preset_version_id,s.completed_at DESC,s.id DESC",
+        String sql = hasEmbeddedResults()
+                ? "SELECT DISTINCT ON (s.preset_version_id) s.preset_version_id,s.id,s.total_score,s.passed,s.completed_at FROM simulation_exam_sessions s WHERE s.user_id=? AND s.mode='PRESET' AND s.status='COMPLETED' AND (s.total_score IS NOT NULL OR s.result_status IS NOT NULL) ORDER BY s.preset_version_id,s.completed_at DESC,s.id DESC"
+                : "SELECT DISTINCT ON (s.preset_version_id) s.preset_version_id,s.id,r.total_score,r.passed,s.completed_at FROM simulation_exam_sessions s JOIN simulation_exam_results r ON r.session_id=s.id WHERE s.user_id=? AND s.mode='PRESET' AND s.status='COMPLETED' ORDER BY s.preset_version_id,s.completed_at DESC,s.id DESC";
+        jdbc.query(sql,
                 rs->{result.put(rs.getObject(1,UUID.class),new Latest(rs.getObject(2,UUID.class),rs.getInt(3),rs.getBoolean(4),rs.getTimestamp(5).toInstant()));},user);
         return Map.copyOf(result);
     }
