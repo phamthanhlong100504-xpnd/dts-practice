@@ -15,7 +15,11 @@ public interface QuestionRepository extends JpaRepository<Question, Integer> {
 
     Optional<Question> findByContentBuilderQuestionId(java.util.UUID contentBuilderQuestionId);
 
-    Optional<Question> findByBankVersionAndSourceQuestionId(String bankVersion, Integer sourceQuestionId);
+    @Query("SELECT q FROM Question q WHERE q.bankVersion = :bankVersion AND q.sourceQuestionId = :sourceQuestionId AND q.isActive = true")
+    Optional<Question> findByBankVersionAndSourceQuestionId(
+            @Param("bankVersion") String bankVersion,
+            @Param("sourceQuestionId") Integer sourceQuestionId
+    );
 
     List<Question> findByBankVersion(String bankVersion);
 

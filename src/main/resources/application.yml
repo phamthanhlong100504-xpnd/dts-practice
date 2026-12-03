@@ -107,6 +107,12 @@ practice:
   learning-progress:
     topic: ${KAFKA_TOPIC_LEARNING_PROGRESS:dts.practice.learning-progress.v1}
     enabled: ${LEARNING_PROGRESS_KAFKA_ENABLED:true}
+  question-sync:
+    enabled: ${PRACTICE_QUESTION_SYNC_ENABLED:false}
+
+content-builder:
+  kafka:
+    theory-sync-topic: ${CONTENT_BUILDER_THEORY_SYNC_TOPIC:dts.content-builder.theory-sync.v1}
 
 # ==================== Simulation Config ====================
 simulation:

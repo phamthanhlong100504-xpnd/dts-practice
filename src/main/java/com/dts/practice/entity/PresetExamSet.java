@@ -53,6 +53,20 @@ public class PresetExamSet {
     @Builder.Default
     private boolean hasMissingQuestions = false;
 
+    @Column(name = "logical_set_id", nullable = false)
+    private UUID logicalSetId;
+
+    @Column(name = "version_number", nullable = false)
+    @Builder.Default
+    private Integer versionNumber = 1;
+
+    @Column(name = "source_version_id")
+    private UUID sourceVersionId;
+
+    @Column(name = "is_active", nullable = false)
+    @Builder.Default
+    private boolean isActive = true;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -65,6 +79,12 @@ public class PresetExamSet {
     void onCreate() {
         if (status == null) {
             status = PresetExamSetStatus.DRAFT;
+        }
+        if (logicalSetId == null) {
+            logicalSetId = id != null ? id : UUID.randomUUID();
+        }
+        if (versionNumber == null || versionNumber < 1) {
+            versionNumber = 1;
         }
     }
 }

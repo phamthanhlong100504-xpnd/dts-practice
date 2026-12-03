@@ -28,4 +28,10 @@ public interface PresetExamSetRepository
             @Param("bankVersion") String bankVersion,
             @Param("status") String status
     );
+
+    List<PresetExamSet> findByLogicalSetIdIn(java.util.Collection<UUID> logicalSetIds);
+
+    List<PresetExamSet> findByLogicalSetIdOrderByVersionNumberDesc(UUID logicalSetId);
+
+    List<PresetExamSet> findByHasMissingQuestionsTrueOrderByUpdatedAtDesc();
 }

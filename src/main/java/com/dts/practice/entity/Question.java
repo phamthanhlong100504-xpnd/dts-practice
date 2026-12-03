@@ -68,6 +68,19 @@ public class Question {
     @Column(name = "content_builder_question_id")
     private UUID contentBuilderQuestionId;
 
+    @Column(name = "content_builder_chapter_id")
+    private UUID contentBuilderChapterId;
+
+    @Column(name = "chapter_title", length = 255)
+    private String chapterTitle;
+
+    @Column(name = "question_version", nullable = false)
+    @Builder.Default
+    private Integer questionVersion = 1;
+
+    @Column(name = "replaced_by_question_id")
+    private Integer replacedByQuestionId;
+
     @Column(name = "media_file_id")
     private UUID mediaFileId;
 

@@ -52,22 +52,16 @@ public class PresetExamSetValidator {
             throw invalid(set, "không thuộc bộ câu hỏi hiện hành");
         }
 
-        ExamMatrix.Rule rule = ExamMatrix.forClass(
-                set.getLicenseClass()
-        );
-
-        if (!Objects.equals(
-                set.getTotalQuestions(),
-                rule.totalQuestions()
-        ) || !Objects.equals(
-                set.getDurationMinutes(),
-                rule.durationMinutes()
-        )) {
-            throw invalid(set, "số câu hoặc thời gian không đúng ma trận");
+        if (entries == null || entries.isEmpty() || entries.size() > 200) {
+            throw invalid(set, "số câu hỏi phải nằm trong khoảng 1 đến 200");
         }
 
-        if (entries.size() != rule.totalQuestions()) {
-            throw invalid(set, "không đủ số câu hỏi");
+        if (!Objects.equals(set.getTotalQuestions(), entries.size())) {
+            throw invalid(set, "tổng số câu chưa khớp với danh sách câu hỏi");
+        }
+
+        if (set.getDurationMinutes() == null || set.getDurationMinutes() < 1 || set.getDurationMinutes() > 300) {
+            throw invalid(set, "thời gian làm bài không hợp lệ");
         }
 
         List<Integer> questionIds = new ArrayList<>();
@@ -99,20 +93,20 @@ public class PresetExamSetValidator {
                 ));
 
         List<Question> orderedQuestions = new ArrayList<>();
-        Map<Integer, Integer> ordinaryByChapter = new HashMap<>();
         Integer criticalQuestionId = null;
 
         for (Integer questionId : questionIds) {
             Question question = questionsById.get(questionId);
 
-            if (question == null
-                    || !Boolean.TRUE.equals(question.getIsActive())
-                    || !CURRENT_BANK.equals(
-                            question.getBankVersion()
-                    )
+            if (question == null || !Boolean.TRUE.equals(question.getIsActive())) {
+                throw BusinessException.conflict(
+                        "Bộ đề " + set.getCode() + " đang được cập nhật nội dung câu hỏi, vui lòng chọn bộ đề khác hoặc thử lại sau"
+                );
+            }
+
+            if (!CURRENT_BANK.equals(question.getBankVersion())
                     || question.getApplicableLicenses() == null
-                    || !question.getApplicableLicenses()
-                            .contains(set.getLicenseClass())) {
+                    || !question.getApplicableLicenses().contains(set.getLicenseClass())) {
                 throw invalid(
                         set,
                         "câu hỏi không thuộc phiên bản hoặc hạng bằng"
@@ -134,34 +128,11 @@ public class PresetExamSetValidator {
                 );
             }
 
-            if (criticalForLicense) {
-                if (criticalQuestionId != null) {
-                    throw invalid(set, "có nhiều hơn một câu điểm liệt");
-                }
-
+            if (criticalForLicense && criticalQuestionId == null) {
                 criticalQuestionId = questionId;
-            } else {
-                ordinaryByChapter.merge(
-                        question.getChapter(),
-                        1,
-                        Integer::sum
-                );
             }
 
             orderedQuestions.add(question);
-        }
-
-        if (criticalQuestionId == null) {
-            throw invalid(set, "thiếu câu điểm liệt");
-        }
-
-        if (!rule.ordinaryByChapter().equals(
-                ordinaryByChapter
-        )) {
-            throw invalid(
-                    set,
-                    "số câu thường theo chương không đúng ma trận"
-            );
         }
 
         return new ValidatedPreset(
