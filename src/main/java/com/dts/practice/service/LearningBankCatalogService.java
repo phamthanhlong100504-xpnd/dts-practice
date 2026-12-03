@@ -40,6 +40,7 @@ public class LearningBankCatalogService {
                           ON metadata.bank_version = q.bank_version
                          AND metadata.chapter_id = q.chapter
                         WHERE q.bank_version = ?
+                          AND q.is_active = TRUE
                           AND jsonb_exists(q.applicable_licenses, ?)
                         GROUP BY q.chapter, metadata.chapter_name
                         ORDER BY q.chapter

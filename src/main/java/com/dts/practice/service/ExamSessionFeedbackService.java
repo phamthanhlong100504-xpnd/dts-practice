@@ -62,7 +62,11 @@ public class ExamSessionFeedbackService {
                 new LinkedHashMap<>();
 
         for (ExamAnswer answer : answered) {
-            Question question = questionsById.get(answer.getQuestionId());
+            Question question = QuestionSnapshotHelper.resolve(
+                    null,
+                    answer,
+                    questionsById.get(answer.getQuestionId())
+            );
 
             if (question == null
                     || !session.answers().containsKey(

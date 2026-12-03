@@ -86,6 +86,7 @@ public class QuestionService {
         String license = normalizeLicenseClass(licenseClass);
 
         Question question = questionRepository.findById(id)
+                .filter(q -> !Boolean.FALSE.equals(q.getIsActive()))
                 .orElseThrow(() ->
                         BusinessException.notFound("Question not found: " + id)
                 );

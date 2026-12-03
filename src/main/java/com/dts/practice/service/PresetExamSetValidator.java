@@ -106,6 +106,7 @@ public class PresetExamSetValidator {
             Question question = questionsById.get(questionId);
 
             if (question == null
+                    || !Boolean.TRUE.equals(question.getIsActive())
                     || !CURRENT_BANK.equals(
                             question.getBankVersion()
                     )

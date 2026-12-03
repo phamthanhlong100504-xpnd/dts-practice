@@ -106,6 +106,7 @@ public class CriticalSessionService {
                 SELECT q.id
                 FROM questions q
                 WHERE q.bank_version = ?
+                  AND q.is_active = TRUE
                   AND q.is_critical = TRUE
                   AND jsonb_exists(q.critical_licenses, ?)
                 ORDER BY q.source_question_id, q.id

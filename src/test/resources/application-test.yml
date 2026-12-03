@@ -18,6 +18,10 @@ jwt:
 exam:
   auto-finish-interval-ms: 60000
 
+practice:
+  question-sync:
+    enabled: false
+
 logging:
   level:
     root: WARN
