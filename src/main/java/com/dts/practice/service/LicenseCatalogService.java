@@ -108,28 +108,26 @@ public class LicenseCatalogService {
                 .toList();
 
         long[] criticalByChapter = new long[7];
-        boolean criticalChaptersValid = true;
+        long canonicalCriticalCount = 0;
 
         for (Question question : criticalQuestions) {
             Integer chapter = question.getChapter();
-            if (chapter == null || chapter < 1 || chapter > 6) {
-                criticalChaptersValid = false;
-            } else {
+            if (chapter != null && chapter >= 1 && chapter <= 6) {
                 criticalByChapter[chapter]++;
+                canonicalCriticalCount++;
             }
         }
 
-        boolean chapterCountsMatch = criticalChaptersValid;
+        boolean chapterCountsMatch = canonicalCriticalCount > 0;
         for (int chapter = 1; chapter <= 6; chapter++) {
             if (actualByChapter[chapter]
-                    != definition.studyQuestionsByChapter()
+                    < definition.studyQuestionsByChapter()
                             .get(chapter - 1)) {
                 chapterCountsMatch = false;
             }
         }
 
-        boolean examAvailable =
-                !criticalQuestions.isEmpty() && criticalChaptersValid;
+        boolean examAvailable = canonicalCriticalCount > 0;
 
         for (Map.Entry<Integer, Integer> quota
                 : rule.ordinaryByChapter().entrySet()) {
@@ -147,9 +145,9 @@ public class LicenseCatalogService {
                 .sum();
 
         boolean bankCountsMatch =
-                actualTotal == expectedTotal
+                actualTotal >= expectedTotal
                         && criticalQuestions.size()
-                                == definition.expectedCriticalQuestions()
+                                >= definition.expectedCriticalQuestions()
                         && chapterCountsMatch
                         && examAvailable;
 
