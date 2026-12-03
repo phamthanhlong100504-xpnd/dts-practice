@@ -46,17 +46,55 @@ public class AdminPresetService {
 
     @Transactional(readOnly = true)
     public Page list(String licenseClass, String bankVersion, String status, String search, int limit, int offset) {
+        return list(licenseClass, bankVersion, status, "ACTIVE", search, limit, offset);
+    }
+
+    @Transactional(readOnly = true)
+    public Page list(
+            String licenseClass,
+            String bankVersion,
+            String status,
+            String scope,
+            String search,
+            int limit,
+            int offset
+    ) {
         int take = Math.max(1, Math.min(100, limit));
         int skip = Math.max(0, offset);
         String lic = blankToNull(licenseClass);
         String bank = blankToNull(bankVersion);
         String st = blankToNull(status);
+        String rawScope = blankToNull(scope);
+        String effectiveScope = "ARCHIVED".equalsIgnoreCase(st)
+                ? "ARCHIVED"
+                : ("ARCHIVED".equalsIgnoreCase(rawScope)
+                        ? "ARCHIVED"
+                        : ("ALL".equalsIgnoreCase(rawScope) ? "ALL" : "ACTIVE"));
+        if ("ACTIVE".equals(effectiveScope) && "ARCHIVED".equalsIgnoreCase(st)) {
+            st = null;
+        }
         String like = "%" + (search == null ? "" : search.trim().toLowerCase(Locale.ROOT)) + "%";
 
-        String where = " WHERE (CAST(? AS text) IS NULL OR p.license_class = ?) "
-                + "AND (CAST(? AS text) IS NULL OR p.bank_version = ?) "
-                + "AND (CAST(? AS text) IS NULL OR p.status = ?) "
-                + "AND (lower(p.code) LIKE ? OR lower(p.title) LIKE ?)";
+        StringBuilder where = new StringBuilder(" WHERE (CAST(? AS text) IS NULL OR p.license_class = ?) ")
+                .append("AND (CAST(? AS text) IS NULL OR p.bank_version = ?) ")
+                .append("AND (CAST(? AS text) IS NULL OR p.status = ?) ")
+                .append("AND (lower(p.code) LIKE ? OR lower(p.title) LIKE ?) ");
+
+        if ("ARCHIVED".equals(effectiveScope)) {
+            where.append("AND p.status = 'ARCHIVED' ");
+        } else if ("ACTIVE".equals(effectiveScope)) {
+            where.append("AND p.status <> 'ARCHIVED' ");
+            if (st == null) {
+                where.append("AND NOT EXISTS (SELECT 1 FROM preset_exam_sets newer ")
+                        .append("WHERE newer.logical_set_id = p.logical_set_id ")
+                        .append("AND newer.status <> 'ARCHIVED' ")
+                        .append("AND newer.version_number > p.version_number) ");
+            }
+        }
+
+        String orderBy = "ARCHIVED".equals(effectiveScope)
+                ? " ORDER BY p.updated_at DESC, p.license_class ASC, p.code ASC, p.version_number DESC, p.id "
+                : " ORDER BY p.has_missing_questions DESC, p.license_class ASC, p.display_order ASC, p.code ASC, p.version_number DESC, p.id ";
 
         Long total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM preset_exam_sets p" + where,
@@ -64,13 +102,11 @@ public class AdminPresetService {
                 lic, lic, bank, bank, st, st, like, like
         );
         List<Summary> items = jdbc.query(
-                "SELECT " + SELECT_COLS + " FROM preset_exam_sets p" + where
-                        + " ORDER BY p.has_missing_questions DESC, p.updated_at DESC, p.version_number DESC, p.id "
-                        + "LIMIT ? OFFSET ?",
+                "SELECT " + SELECT_COLS + " FROM preset_exam_sets p" + where + orderBy + "LIMIT ? OFFSET ?",
                 SUMMARY_MAPPER,
                 lic, lic, bank, bank, st, st, like, like, take, skip
         );
-        return new Page(total == null ? 0L : total, items, take, skip);
+        return new Page(total == null ? 0L : total, enrichVersionMetadata(items), take, skip);
     }
 
     @Transactional(readOnly = true)
@@ -83,7 +119,7 @@ public class AdminPresetService {
         if (found.isEmpty()) {
             throw BusinessException.notFound("Preset not found");
         }
-        Summary meta = found.getFirst();
+        Summary meta = enrichVersionMetadata(found).getFirst();
         List<PresetQuestionItem> questionItems = loadQuestionItems(id, meta.licenseClass());
         List<Integer> sourceIds = questionItems.stream().map(PresetQuestionItem::sourceQuestionId).toList();
         return new Detail(meta, sourceIds, questionItems);
@@ -133,14 +169,36 @@ public class AdminPresetService {
         if (!BANK.equals(s.bankVersion())) {
             throw BusinessException.conflict("Không thể sao chép bộ đề thuộc ngân hàng cũ.");
         }
+        if ("ARCHIVED".equals(s.status())) {
+            throw BusinessException.conflict("Phiên bản đã lưu trữ chỉ dùng để xem. Vui lòng thao tác trên phiên bản mới nhất.");
+        }
         UUID logical = s.logicalSetId();
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))", rs -> {}, logical.toString());
 
-        Integer nextVersion = jdbc.queryForObject(
-                "SELECT COALESCE(MAX(version_number), 0) + 1 FROM preset_exam_sets WHERE logical_set_id = ?",
-                Integer.class, logical
+        List<Map<String, Object>> siblings = jdbc.queryForList(
+                "SELECT id, version_number, status FROM preset_exam_sets WHERE logical_set_id = ? ORDER BY version_number ASC",
+                logical
         );
-        int ver = nextVersion == null ? 2 : Math.max(2, nextVersion);
+        int maxVersion = 0;
+        Integer existingDraftVersion = null;
+        for (Map<String, Object> row : siblings) {
+            int ver = ((Number) row.get("version_number")).intValue();
+            if (ver > maxVersion) {
+                maxVersion = ver;
+            }
+            if ("DRAFT".equals(row.get("status"))) {
+                existingDraftVersion = ver;
+            }
+        }
+        if (existingDraftVersion != null) {
+            throw BusinessException.conflict("Bộ đề đang có bản nháp mới nhất chưa công bố (Phiên bản "
+                    + existingDraftVersion + "). Vui lòng chỉnh sửa trực tiếp trên bản nháp đó.");
+        }
+        if (s.versionNumber() < maxVersion) {
+            throw BusinessException.conflict("Chỉ được tạo bản nháp mới từ phiên bản mới nhất (Phiên bản "
+                    + maxVersion + ").");
+        }
+        int ver = Math.max(2, maxVersion + 1);
         UUID draftId = UUID.randomUUID();
 
         List<PresetQuestionItem> validEntries = origin.questionItems().stream()
@@ -563,11 +621,60 @@ public class AdminPresetService {
         return normalized;
     }
 
+    private List<Summary> enrichVersionMetadata(List<Summary> items) {
+        if (items.isEmpty()) {
+            return items;
+        }
+        List<UUID> logicalIds = items.stream()
+                .map(Summary::logicalSetId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (logicalIds.isEmpty()) {
+            return items;
+        }
+        String placeholders = String.join(",", Collections.nCopies(logicalIds.size(), "?"));
+        Map<UUID, List<Integer>> versionsByLogical = new HashMap<>();
+        Map<UUID, UUID> latestIdByLogical = new HashMap<>();
+        Map<UUID, Integer> latestVerByLogical = new HashMap<>();
+        jdbc.query(
+                "SELECT id, logical_set_id, version_number FROM preset_exam_sets "
+                        + "WHERE logical_set_id IN (" + placeholders + ") ORDER BY version_number ASC",
+                rs -> {
+                    UUID logicalId = (UUID) rs.getObject("logical_set_id");
+                    UUID rowId = (UUID) rs.getObject("id");
+                    int verNum = rs.getInt("version_number");
+                    versionsByLogical.computeIfAbsent(logicalId, k -> new ArrayList<>()).add(verNum);
+                    latestVerByLogical.put(logicalId, verNum);
+                    latestIdByLogical.put(logicalId, rowId);
+                },
+                logicalIds.toArray()
+        );
+
+        List<Summary> enriched = new ArrayList<>(items.size());
+        for (Summary item : items) {
+            List<Integer> vers = versionsByLogical.getOrDefault(item.logicalSetId(), List.of(item.versionNumber()));
+            int latestVer = latestVerByLogical.getOrDefault(item.logicalSetId(), item.versionNumber());
+            UUID latestId = latestIdByLogical.getOrDefault(item.logicalSetId(), item.id());
+            enriched.add(new Summary(
+                    item.id(), item.logicalSetId(), item.sourcePublishedSetId(),
+                    item.code(), item.title(), item.licenseClass(), item.bankVersion(),
+                    item.versionNumber(), item.totalQuestions(), item.durationMinutes(),
+                    item.displayOrder(), item.status(), item.revision(),
+                    item.validationStatus(), item.updatedAt(), item.canPublish(),
+                    item.hasMissingQuestions(), item.active(),
+                    latestVer, latestId, List.copyOf(vers)
+            ));
+        }
+        return enriched;
+    }
+
     private record ReplacementTip(int questionId, int sourceQuestionId, String questionText) {}
 
     private static final RowMapper<Summary> SUMMARY_MAPPER = (rs, i) -> {
         String status = rs.getString("status");
-        boolean hasMissing = rs.getBoolean("has_missing_questions");
+        boolean isArchived = "ARCHIVED".equals(status);
+        boolean hasMissing = !isArchived && rs.getBoolean("has_missing_questions");
         boolean isActive = rs.getBoolean("is_active");
         boolean isDraft = "DRAFT".equals(status);
         return new Summary(

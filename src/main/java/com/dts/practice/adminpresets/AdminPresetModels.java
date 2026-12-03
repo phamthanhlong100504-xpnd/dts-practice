@@ -64,7 +64,20 @@ public final class AdminPresetModels {
                           int versionNumber, int totalQuestions, int durationMinutes,
                           int displayOrder, String status, long revision,
                           String validationStatus, Instant updatedAt, boolean canPublish,
-                          boolean hasMissingQuestions, boolean active) {
+                          boolean hasMissingQuestions, boolean active,
+                          int latestVersionNumber, UUID latestVersionId, List<Integer> versionNumbers) {
+        public Summary(UUID id, UUID logicalSetId, UUID sourcePublishedSetId,
+                       String code, String title, String licenseClass, String bankVersion,
+                       int versionNumber, int totalQuestions, int durationMinutes,
+                       int displayOrder, String status, long revision,
+                       String validationStatus, Instant updatedAt, boolean canPublish,
+                       boolean hasMissingQuestions, boolean active) {
+            this(id, logicalSetId, sourcePublishedSetId, code, title, licenseClass, bankVersion,
+                    versionNumber, totalQuestions, durationMinutes, displayOrder, status,
+                    revision, validationStatus, updatedAt, canPublish, hasMissingQuestions, active,
+                    versionNumber, id, List.of(versionNumber));
+        }
+
         public Summary(UUID id, UUID logicalSetId, UUID sourcePublishedSetId,
                        String code, String title, String licenseClass, String bankVersion,
                        int versionNumber, int totalQuestions, int durationMinutes,
@@ -72,7 +85,8 @@ public final class AdminPresetModels {
                        String validationStatus, Instant updatedAt, boolean canPublish) {
             this(id, logicalSetId, sourcePublishedSetId, code, title, licenseClass, bankVersion,
                     versionNumber, totalQuestions, durationMinutes, displayOrder, status,
-                    revision, validationStatus, updatedAt, canPublish, false, "PUBLISHED".equals(status));
+                    revision, validationStatus, updatedAt, canPublish, false, "PUBLISHED".equals(status),
+                    versionNumber, id, List.of(versionNumber));
         }
     }
 

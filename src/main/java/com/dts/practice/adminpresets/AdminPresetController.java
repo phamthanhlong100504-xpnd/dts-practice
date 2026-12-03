@@ -28,11 +28,12 @@ public class AdminPresetController {
             @RequestParam(required = false) String licenseClass,
             @RequestParam(required = false) String bankVersion,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false, defaultValue = "ACTIVE") String scope,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "20") int limit,
             @RequestParam(defaultValue = "0") int offset
     ) {
-        return noStore(service.list(licenseClass, bankVersion, status, search, limit, offset));
+        return noStore(service.list(licenseClass, bankVersion, status, scope, search, limit, offset));
     }
 
     @GetMapping("/presets/{id}")

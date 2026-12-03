@@ -128,7 +128,7 @@ class KafkaContentSyncAndPresetWorkflowTest {
         assertNotNull(v1.getDeletedAt());
         assertEquals(705, v1.getReplacedByQuestionId());
         verify(questionRepository).save(v1);
-        verify(jdbcTemplate).update(contains("SET has_missing_questions = EXISTS"), eq(BANK));
+        verify(jdbcTemplate).update(contains("SET has_missing_questions = CASE"), eq(BANK));
     }
 
     @Test
@@ -196,5 +196,44 @@ class KafkaContentSyncAndPresetWorkflowTest {
         verify(mockJdbc, times(3)).update(eq("INSERT INTO preset_exam_set_questions(preset_exam_set_id, question_order, question_id) VALUES (?, ?, ?)"),
                 eq(presetId), anyInt(), anyInt());
         verify(mockJdbc).update(contains("SET total_questions = ?"), eq(3), eq(presetId));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cloneVersionRejectsArchivedAndOlderVersions() {
+        JdbcTemplate mockJdbc = mock(JdbcTemplate.class);
+        AdminPresetService adminService = new AdminPresetService(mockJdbc, validator);
+        UUID archivedId = UUID.randomUUID();
+        UUID logicalId = UUID.randomUUID();
+        UUID newerId = UUID.randomUUID();
+
+        var archivedSummary = new com.dts.practice.adminpresets.AdminPresetModels.Summary(
+                archivedId, logicalId, null, "10", "Đề 10", "A1", BANK, 1, 25, 19, 10, "ARCHIVED", 1L, "ARCHIVED", Instant.now(), false, false, false
+        );
+        when(mockJdbc.query(contains("FROM preset_exam_sets p WHERE p.id = ?"), any(RowMapper.class), eq(archivedId)))
+                .thenReturn(List.of(archivedSummary));
+        lenient().when(mockJdbc.query(contains("FROM preset_exam_set_questions pq"), any(RowMapper.class), eq("A1"), eq(archivedId)))
+                .thenReturn(List.of());
+
+        BusinessException archivedEx = assertThrows(BusinessException.class,
+                () -> adminService.cloneVersion(archivedId, UUID.randomUUID()));
+        assertTrue(archivedEx.getMessage().contains("Chỉ dùng để xem") || archivedEx.getMessage().contains("chỉ dùng để xem"));
+
+        var stalePublished = new com.dts.practice.adminpresets.AdminPresetModels.Summary(
+                UUID.randomUUID(), logicalId, null, "10", "Đề 10", "A1", BANK, 1, 25, 19, 10, "PUBLISHED", 1L, "PUBLISHED", Instant.now(), false, false, true
+        );
+        when(mockJdbc.query(contains("FROM preset_exam_sets p WHERE p.id = ?"), any(RowMapper.class), eq(stalePublished.id())))
+                .thenReturn(List.of(stalePublished));
+        lenient().when(mockJdbc.query(contains("FROM preset_exam_set_questions pq"), any(RowMapper.class), eq("A1"), eq(stalePublished.id())))
+                .thenReturn(List.of());
+        when(mockJdbc.queryForList(contains("WHERE logical_set_id = ? ORDER BY version_number ASC"), eq(logicalId)))
+                .thenReturn(List.of(
+                        java.util.Map.of("id", stalePublished.id(), "version_number", 1, "status", "ARCHIVED"),
+                        java.util.Map.of("id", newerId, "version_number", 2, "status", "DRAFT")
+                ));
+
+        BusinessException olderEx = assertThrows(BusinessException.class,
+                () -> adminService.cloneVersion(stalePublished.id(), UUID.randomUUID()));
+        assertTrue(olderEx.getMessage().contains("bản nháp") || olderEx.getMessage().contains("phiên bản mới nhất"));
     }
 }
