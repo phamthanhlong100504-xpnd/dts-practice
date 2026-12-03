@@ -5,10 +5,12 @@ import com.dts.practice.service.ContentBuilderQuestionSyncService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 @Component
+@Lazy(false)
 @RequiredArgsConstructor
 @Slf4j
 public class ContentBuilderSyncConsumer {
