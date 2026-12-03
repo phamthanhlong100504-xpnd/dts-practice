@@ -1,8 +1,11 @@
 package com.dts.practice.config;
 
+import com.dts.practice.messaging.ContentBuilderSyncConsumer;
+import com.dts.practice.messaging.UserEventConsumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.LazyInitializationExcludeFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.annotation.EnableKafka;
@@ -68,5 +71,13 @@ public class KafkaConfig {
         factory.setCommonErrorHandler(new DefaultErrorHandler(
                 new FixedBackOff(1000L, 3L)));
         return factory;
+    }
+
+    @Bean
+    public static LazyInitializationExcludeFilter kafkaConsumerLazyExcludeFilter() {
+        return LazyInitializationExcludeFilter.forBeanTypes(
+                ContentBuilderSyncConsumer.class,
+                UserEventConsumer.class
+        );
     }
 }

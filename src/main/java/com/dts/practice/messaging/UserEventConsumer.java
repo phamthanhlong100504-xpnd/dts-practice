@@ -2,6 +2,7 @@ package com.dts.practice.messaging;
 
 import com.dts.practice.dto.event.UserEvent;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,7 @@ import java.util.Set;
  */
 @Slf4j
 @Component
+@Lazy(false)
 public class UserEventConsumer {
 
     /**
