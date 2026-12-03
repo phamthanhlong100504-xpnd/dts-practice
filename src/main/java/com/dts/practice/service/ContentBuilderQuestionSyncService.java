@@ -195,6 +195,14 @@ public class ContentBuilderQuestionSyncService {
                             chapterNum,
                             event.chapterId()
                     );
+                    if (chapterNum >= 1 && chapterNum <= 6 && event.chapterTitle() != null && !event.chapterTitle().isBlank()) {
+                        jdbcTemplate.update(
+                                "UPDATE question_bank_chapters SET title = ? WHERE bank_version = ? AND chapter = ?",
+                                event.chapterTitle().trim(),
+                                CURRENT_BANK,
+                                chapterNum
+                        );
+                    }
                     evictCaches();
                 }
             }
@@ -511,22 +519,30 @@ public class ContentBuilderQuestionSyncService {
     private void refreshPresetMissingFlags() {
         jdbcTemplate.update("""
                 UPDATE preset_exam_sets s
-                SET has_missing_questions = EXISTS(
-                    SELECT 1
-                    FROM preset_exam_set_questions pq
-                    JOIN questions q ON q.id = pq.question_id
-                    WHERE pq.preset_exam_set_id = s.id
-                      AND q.is_active = FALSE
-                ),
-                updated_at = NOW()
+                SET has_missing_questions = CASE
+                        WHEN s.status IN ('PUBLISHED', 'DRAFT') THEN EXISTS(
+                            SELECT 1
+                            FROM preset_exam_set_questions pq
+                            JOIN questions q ON q.id = pq.question_id
+                            WHERE pq.preset_exam_set_id = s.id
+                              AND q.is_active = FALSE
+                        )
+                        ELSE FALSE
+                    END,
+                    updated_at = NOW()
                 WHERE s.bank_version = ?
-                  AND s.has_missing_questions IS DISTINCT FROM EXISTS(
-                    SELECT 1
-                    FROM preset_exam_set_questions pq
-                    JOIN questions q ON q.id = pq.question_id
-                    WHERE pq.preset_exam_set_id = s.id
-                      AND q.is_active = FALSE
-                )
+                  AND s.has_missing_questions IS DISTINCT FROM (
+                      CASE
+                          WHEN s.status IN ('PUBLISHED', 'DRAFT') THEN EXISTS(
+                              SELECT 1
+                              FROM preset_exam_set_questions pq
+                              JOIN questions q ON q.id = pq.question_id
+                              WHERE pq.preset_exam_set_id = s.id
+                                AND q.is_active = FALSE
+                          )
+                          ELSE FALSE
+                      END
+                  )
                 """,
                 CURRENT_BANK
         );

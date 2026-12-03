@@ -101,7 +101,7 @@ public class PresetPublicationService {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))", rs -> {}, row.logicalSetId().toString());
 
         jdbc.update(
-                "UPDATE preset_exam_sets SET status = 'ARCHIVED', is_active = FALSE, updated_at = NOW() "
+                "UPDATE preset_exam_sets SET status = 'ARCHIVED', is_active = FALSE, has_missing_questions = FALSE, updated_at = NOW() "
                         + "WHERE logical_set_id = ? AND id <> ? AND (status = 'PUBLISHED' OR is_active = TRUE)",
                 row.logicalSetId(), row.id()
         );
@@ -117,11 +117,11 @@ public class PresetPublicationService {
     @Transactional
     public Receipt archive(UUID versionId, UUID actor) {
         PresetRow row = lockPreset(versionId);
-        if (row.status() == PresetExamSetStatus.ARCHIVED && !row.isActive()) {
+        if (row.status() == PresetExamSetStatus.ARCHIVED && !row.isActive() && !row.hasMissingQuestions()) {
             return new Receipt(row.logicalSetId(), versionId, "ARCHIVED", null, Instant.now());
         }
         jdbc.update(
-                "UPDATE preset_exam_sets SET status = 'ARCHIVED', is_active = FALSE, updated_at = NOW() WHERE id = ?",
+                "UPDATE preset_exam_sets SET status = 'ARCHIVED', is_active = FALSE, has_missing_questions = FALSE, updated_at = NOW() WHERE id = ?",
                 versionId
         );
         return new Receipt(row.logicalSetId(), versionId, "ARCHIVED", null, Instant.now());
@@ -130,8 +130,9 @@ public class PresetPublicationService {
     @Transactional(readOnly = true)
     public List<Version> versions(UUID logicalSetId) {
         return jdbc.query(
-                "SELECT id, logical_set_id, version_number, code, bank_version, status, is_active, has_missing_questions "
-                        + "FROM preset_exam_sets WHERE logical_set_id = ? ORDER BY version_number DESC",
+                "SELECT id, logical_set_id, version_number, code, bank_version, status, is_active, "
+                        + "CASE WHEN status = 'ARCHIVED' THEN FALSE ELSE has_missing_questions END AS effective_missing "
+                        + "FROM preset_exam_sets WHERE logical_set_id = ? ORDER BY version_number ASC",
                 (r, i) -> new Version(
                         (UUID) r.getObject("id"),
                         (UUID) r.getObject("logical_set_id"),
@@ -140,7 +141,7 @@ public class PresetPublicationService {
                         r.getString("bank_version"),
                         r.getString("status"),
                         r.getBoolean("is_active"),
-                        r.getBoolean("has_missing_questions")
+                        r.getBoolean("effective_missing")
                 ),
                 logicalSetId
         );
@@ -359,7 +360,7 @@ public class PresetPublicationService {
                     source.displayOrder(), PresetExamSetStatus.DRAFT, false, false
             ));
             jdbc.update(
-                    "UPDATE preset_exam_sets SET status = 'ARCHIVED', is_active = FALSE, updated_at = NOW() "
+                    "UPDATE preset_exam_sets SET status = 'ARCHIVED', is_active = FALSE, has_missing_questions = FALSE, updated_at = NOW() "
                             + "WHERE logical_set_id = ? AND id <> ? AND (status = 'PUBLISHED' OR is_active = TRUE)",
                     source.logicalSetId(), newId
             );
