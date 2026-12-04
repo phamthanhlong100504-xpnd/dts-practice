@@ -46,6 +46,7 @@ public class ExamService {
     private static final int LEGACY_REQUIRED_CORRECT = 21;
     private static final int LEADERBOARD_TOP_N = 20;
     private static final int LEADERBOARD_WINDOW = 500;
+    private static final int MAX_TAB_SWITCHES = 3;
 
     private final ExamRepository examRepository;
     private final ExamAnswerRepository examAnswerRepository;
@@ -313,6 +314,13 @@ public class ExamService {
         if (!now.isBefore(exam.getExpiresAt())) {
             finishTimeout(exam);
             return buildSession(exam);
+        }
+        if ("EXAM".equalsIgnoreCase(exam.getMode())) {
+            throw BusinessException.of(
+                    "EXAM_PAUSE_NOT_ALLOWED",
+                    "Chế độ Thi thật không hỗ trợ tạm dừng đồng hồ.",
+                    HttpStatus.CONFLICT
+            );
         }
 
         if (currentQuestionId == null) {
@@ -618,8 +626,88 @@ public class ExamService {
                 );
         }
 
+        return completeExamNow(exam);
+        }
+
+    @Transactional
+    public ExamViolationResponse recordViolation(
+            UUID examId,
+            UUID userId,
+            String eventType
+    ) {
+        Exam exam = examRepository.findByIdAndUserIdForUpdate(examId, userId)
+                .orElseThrow(() -> BusinessException.notFound("Exam not found"));
+
+        if (exam.getStatus() == ExamStatus.COMPLETED || exam.getStatus() == ExamStatus.TIMEOUT) {
+            return new ExamViolationResponse(
+                    exam.getId(),
+                    exam.getStatus().name(),
+                    exam.getTabSwitchCount() != null ? exam.getTabSwitchCount() : 0,
+                    MAX_TAB_SWITCHES,
+                    true,
+                    exam.getViolationReason()
+            );
+        }
+
+        if (exam.getStatus() == ExamStatus.IN_PROGRESS && isExpired(exam)) {
+            finishTimeout(exam);
+            return new ExamViolationResponse(
+                    exam.getId(),
+                    exam.getStatus().name(),
+                    exam.getTabSwitchCount() != null ? exam.getTabSwitchCount() : 0,
+                    MAX_TAB_SWITCHES,
+                    true,
+                    exam.getViolationReason()
+            );
+        }
+
+        int currentCount = exam.getTabSwitchCount() != null ? exam.getTabSwitchCount() : 0;
+        if (exam.getStatus() != ExamStatus.IN_PROGRESS || !"EXAM".equalsIgnoreCase(exam.getMode())) {
+            return new ExamViolationResponse(
+                    exam.getId(),
+                    exam.getStatus().name(),
+                    currentCount,
+                    MAX_TAB_SWITCHES,
+                    false,
+                    exam.getViolationReason()
+            );
+        }
+
+        int nextCount = currentCount + 1;
+        exam.setTabSwitchCount(nextCount);
+        String reasonCode = (eventType == null || eventType.isBlank())
+                ? "TAB_SWITCH_LIMIT"
+                : eventType.trim().toUpperCase(Locale.ROOT);
+
+        if (nextCount >= MAX_TAB_SWITCHES) {
+            exam.setViolationReason("TAB_SWITCH".equals(reasonCode) ? "TAB_SWITCH_LIMIT" : reasonCode);
+            completeExamNow(exam);
+            log.warn("Auto-submitted EXAM session {} for user {} due to violation threshold ({}/{})",
+                    exam.getId(), userId, nextCount, MAX_TAB_SWITCHES);
+            return new ExamViolationResponse(
+                    exam.getId(),
+                    exam.getStatus().name(),
+                    nextCount,
+                    MAX_TAB_SWITCHES,
+                    true,
+                    exam.getViolationReason()
+            );
+        }
+
+        examRepository.save(exam);
+        return new ExamViolationResponse(
+                exam.getId(),
+                exam.getStatus().name(),
+                nextCount,
+                MAX_TAB_SWITCHES,
+                false,
+                exam.getViolationReason()
+        );
+    }
+
+    private ExamResultResponse completeExamNow(Exam exam) {
         List<ExamAnswer> answers =
-                examAnswerRepository.findByExamIdOrderByQuestionId(examId);
+                examAnswerRepository.findByExamIdOrderByQuestionId(exam.getId());
 
         int correct = (int) answers.stream()
                 .filter(answer ->
@@ -658,7 +746,7 @@ public class ExamService {
         );
 
         return result;
-        }
+    }
 
     // ==================== GET RESULT ====================
 

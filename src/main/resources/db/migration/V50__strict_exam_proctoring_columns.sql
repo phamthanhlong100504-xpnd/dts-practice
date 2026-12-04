@@ -1,0 +1,3 @@
+ALTER TABLE exams
+    ADD COLUMN IF NOT EXISTS tab_switch_count INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS violation_reason VARCHAR(64);

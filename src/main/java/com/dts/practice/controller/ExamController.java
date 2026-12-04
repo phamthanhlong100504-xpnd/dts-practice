@@ -1,6 +1,7 @@
 package com.dts.practice.controller;
 
 import com.dts.practice.dto.request.PauseExamRequest;
+import com.dts.practice.dto.request.RecordViolationRequest;
 import com.dts.practice.dto.request.StartExamRequest;
 import com.dts.practice.dto.request.SubmitAnswerRequest;
 import com.dts.practice.dto.response.*;
@@ -123,6 +124,22 @@ public class ExamController {
             @PathVariable UUID examId) {
         return ApiResponse.ok(
                 examService.finishExam(examId, user.userId())
+        );
+    }
+
+    @PostMapping("/{examId}/violations")
+    @Operation(summary = "Record a strict exam violation (e.g. tab switch) and auto-submit on limit")
+    @PreAuthorize("hasAuthority('PERM_practice:exam')")
+    public ApiResponse<ExamViolationResponse> recordViolation(
+            @AuthenticationPrincipal JwtUserDetails user,
+            @PathVariable UUID examId,
+            @Valid @RequestBody(required = false) RecordViolationRequest request) {
+        return ApiResponse.ok(
+                examService.recordViolation(
+                        examId,
+                        user.userId(),
+                        request != null ? request.eventType() : null
+                )
         );
     }
 
