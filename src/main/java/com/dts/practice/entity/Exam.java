@@ -95,6 +95,13 @@ public class Exam {
     @Column(name = "history_attempt_no")
     private Integer historyAttemptNo;
 
+    @Builder.Default
+    @Column(name = "tab_switch_count", nullable = false)
+    private Integer tabSwitchCount = 0;
+
+    @Column(name = "violation_reason", length = 64)
+    private String violationReason;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -111,5 +118,6 @@ public class Exam {
         if (wrongCount == null) wrongCount = 0;
         if (durationMinutes == null) durationMinutes = 20;
         if (mode == null) mode = "EXAM";
+        if (tabSwitchCount == null) tabSwitchCount = 0;
     }
 }

@@ -293,6 +293,7 @@ class ExamServiceTest {
 
     @Test
     void testPauseFreezesTimerKeepsAnswersAndHidesSolutions() {
+        exam.setMode("PRACTICE");
         when(examRepository.findByIdAndUserIdForUpdate(
                 exam.getId(), userDetails.userId()
         )).thenReturn(Optional.of(exam));
@@ -336,6 +337,7 @@ class ExamServiceTest {
 
     @Test
     void testPauseRejectsQuestionOutsideExam() {
+        exam.setMode("PRACTICE");
         when(examRepository.findByIdAndUserIdForUpdate(
                 exam.getId(), userDetails.userId()
         )).thenReturn(Optional.of(exam));
@@ -863,6 +865,61 @@ class ExamServiceTest {
 
         assertEquals(ExamStatus.TIMEOUT, exam.getStatus());
         verify(examRepository).save(exam);
+    }
+
+    @Test
+    void testPauseRejectsStrictExamMode() {
+        exam.setMode("EXAM");
+        when(examRepository.findByIdAndUserIdForUpdate(exam.getId(), userDetails.userId()))
+                .thenReturn(Optional.of(exam));
+
+        BusinessException error = assertThrows(
+                BusinessException.class,
+                () -> examService.pauseExam(exam.getId(), userDetails.userId(), 1)
+        );
+
+        assertEquals("EXAM_PAUSE_NOT_ALLOWED", error.getErrorCode());
+        assertEquals(ExamStatus.IN_PROGRESS, exam.getStatus());
+        verify(examRepository, never()).save(any(Exam.class));
+    }
+
+    @Test
+    void testRecordViolationWarnsThenAutoSubmitsAtLimit() {
+        exam.setMode("EXAM");
+        exam.setTotalQuestions(3);
+        exam.setTabSwitchCount(0);
+        when(examRepository.findByIdAndUserIdForUpdate(exam.getId(), userDetails.userId()))
+                .thenReturn(Optional.of(exam));
+        ExamAnswer a1 = new ExamAnswer();
+        a1.setQuestionId(1);
+        a1.setSelectedAnswer("A");
+        a1.setIsCorrect(true);
+        ExamAnswer a2 = new ExamAnswer();
+        a2.setQuestionId(2);
+        ExamAnswer a3 = new ExamAnswer();
+        a3.setQuestionId(3);
+        when(examAnswerRepository.findByExamIdOrderByQuestionId(exam.getId()))
+                .thenReturn(List.of(a1, a2, a3));
+        when(questionRepository.findAllById(exam.getQuestionIds()))
+                .thenReturn(questionsForExam());
+
+        var v1 = examService.recordViolation(exam.getId(), userDetails.userId(), "TAB_SWITCH");
+        assertFalse(v1.autoSubmitted());
+        assertEquals(1, v1.tabSwitchCount());
+        assertEquals(3, v1.maxTabSwitchCount());
+        assertEquals("IN_PROGRESS", v1.status());
+
+        var v2 = examService.recordViolation(exam.getId(), userDetails.userId(), "TAB_SWITCH");
+        assertFalse(v2.autoSubmitted());
+        assertEquals(2, v2.tabSwitchCount());
+
+        var v3 = examService.recordViolation(exam.getId(), userDetails.userId(), "TAB_SWITCH");
+        assertTrue(v3.autoSubmitted());
+        assertEquals(3, v3.tabSwitchCount());
+        assertEquals("COMPLETED", v3.status());
+        assertEquals("TAB_SWITCH_LIMIT", v3.violationReason());
+        assertEquals(ExamStatus.COMPLETED, exam.getStatus());
+        verify(practiceResultEventPublisher).publishExamResult(eq(exam), anyBoolean());
     }
 
     private static Question question(
