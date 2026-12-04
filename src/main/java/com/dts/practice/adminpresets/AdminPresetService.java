@@ -8,6 +8,8 @@ import com.dts.practice.exception.BusinessException;
 import com.dts.practice.service.CurrentQuestionBank;
 import com.dts.practice.service.ExamMatrix;
 import com.dts.practice.service.PresetExamSetValidator;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
@@ -31,6 +33,8 @@ import java.util.UUID;
  */
 @Service
 public class AdminPresetService {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TypeReference<List<Map<String, Object>>> OPTIONS_TYPE = new TypeReference<>() {};
     private static final String SELECT_COLS = "p.id, p.logical_set_id, p.source_version_id, p.code, p.title, "
             + "p.license_class, p.bank_version, p.version_number, p.total_questions, p.duration_minutes, "
             + "p.display_order, p.status, p.has_missing_questions, p.is_active, p.updated_at";
@@ -237,6 +241,29 @@ public class AdminPresetService {
                 "UPDATE preset_exam_sets SET code = ?, title = ?, display_order = ?, duration_minutes = ?, updated_at = NOW() "
                         + "WHERE id = ? AND status = 'DRAFT'",
                 code, title, order, duration, id
+        );
+        return detail(id);
+    }
+
+    @Transactional
+    public Detail updateDuration(UUID id, Integer durationMinutes) {
+        if (durationMinutes == null || durationMinutes < 1 || durationMinutes > 300) {
+            throw BusinessException.badRequest("Thời gian làm bài phải từ 1 đến 300 phút.");
+        }
+        List<Summary> found = jdbc.query(
+                "SELECT " + SELECT_COLS + " FROM preset_exam_sets p WHERE p.id = ? FOR UPDATE",
+                SUMMARY_MAPPER, id
+        );
+        if (found.isEmpty()) {
+            throw BusinessException.notFound("Preset not found");
+        }
+        Summary current = found.getFirst();
+        if ("ARCHIVED".equals(current.status())) {
+            throw BusinessException.conflict("Không thể chỉnh sửa thời gian của bộ đề đã lưu trữ.");
+        }
+        jdbc.update(
+                "UPDATE preset_exam_sets SET duration_minutes = ?, updated_at = NOW() WHERE id = ?",
+                durationMinutes, id
         );
         return detail(id);
     }
@@ -463,7 +490,8 @@ public class AdminPresetService {
     private List<PresetQuestionItem> loadQuestionItems(UUID presetId, String licenseClass) {
         return jdbc.query(
                 "SELECT pq.question_order, q.id, q.source_question_id, q.chapter, q.content_builder_chapter_id, "
-                        + "q.chapter_title, q.question_text, q.is_active, q.replaced_by_question_id, "
+                        + "q.chapter_title, q.question_text, q.options::text AS options_json, "
+                        + "q.correct_answer, q.explanation, q.image_url, q.is_active, q.replaced_by_question_id, "
                         + "(q.is_critical AND jsonb_exists(COALESCE(q.critical_licenses, '[]'::jsonb), ?)) AS critical_here "
                         + "FROM preset_exam_set_questions pq "
                         + "JOIN questions q ON q.id = pq.question_id "
@@ -483,11 +511,38 @@ public class AdminPresetService {
                             rs.getBoolean("critical_here"),
                             tip == null ? null : tip.questionId(),
                             tip == null ? null : tip.sourceQuestionId(),
-                            tip == null ? null : tip.questionText()
+                            tip == null ? null : tip.questionText(),
+                            parseOptions(rs.getString("options_json")),
+                            rs.getString("correct_answer"),
+                            rs.getString("explanation"),
+                            rs.getString("image_url")
                     );
                 },
                 licenseClass, presetId
         );
+    }
+
+    private List<PresetQuestionOption> parseOptions(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<Map<String, Object>> list = JSON.readValue(rawJson, OPTIONS_TYPE);
+            List<PresetQuestionOption> result = new ArrayList<>(list.size());
+            for (int i = 0; i < list.size(); i++) {
+                Map<String, Object> item = list.get(i);
+                Object rawLabel = item.get("label");
+                Object rawText = item.get("text");
+                String label = rawLabel != null && !String.valueOf(rawLabel).isBlank()
+                        ? String.valueOf(rawLabel).trim()
+                        : String.valueOf((char) ('A' + i));
+                String text = rawText != null ? String.valueOf(rawText) : "";
+                result.add(new PresetQuestionOption(label, text));
+            }
+            return List.copyOf(result);
+        } catch (Exception ignored) {
+            return List.of();
+        }
     }
 
     private ReplacementTip resolveLatestReplacement(Integer startId) {

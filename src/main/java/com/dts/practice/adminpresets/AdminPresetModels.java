@@ -44,6 +44,10 @@ public final class AdminPresetModels {
             long criticalCount
     ) {}
 
+    public record DurationUpdate(Integer durationMinutes) {}
+
+    public record PresetQuestionOption(String label, String text) {}
+
     public record PresetQuestionItem(
             int order,
             int questionId,
@@ -56,8 +60,31 @@ public final class AdminPresetModels {
             boolean criticalForLicense,
             Integer replacedByQuestionId,
             Integer replacedBySourceQuestionId,
-            String replacedByQuestionText
-    ) {}
+            String replacedByQuestionText,
+            List<PresetQuestionOption> options,
+            String correctAnswer,
+            String explanation,
+            String imageUrl
+    ) {
+        public PresetQuestionItem(
+                int order,
+                int questionId,
+                int sourceQuestionId,
+                int chapter,
+                UUID chapterId,
+                String chapterTitle,
+                String questionText,
+                boolean active,
+                boolean criticalForLicense,
+                Integer replacedByQuestionId,
+                Integer replacedBySourceQuestionId,
+                String replacedByQuestionText
+        ) {
+            this(order, questionId, sourceQuestionId, chapter, chapterId, chapterTitle, questionText,
+                    active, criticalForLicense, replacedByQuestionId, replacedBySourceQuestionId,
+                    replacedByQuestionText, List.of(), null, null, null);
+        }
+    }
 
     public record Summary(UUID id, UUID logicalSetId, UUID sourcePublishedSetId,
                           String code, String title, String licenseClass, String bankVersion,
