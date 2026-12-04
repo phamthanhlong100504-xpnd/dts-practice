@@ -31,7 +31,6 @@ import java.util.UUID;
  */
 @Service
 public class AdminPresetService {
-    private static final String BANK = CurrentQuestionBank.currentVersion();
     private static final String SELECT_COLS = "p.id, p.logical_set_id, p.source_version_id, p.code, p.title, "
             + "p.license_class, p.bank_version, p.version_number, p.total_questions, p.duration_minutes, "
             + "p.display_order, p.status, p.has_missing_questions, p.is_active, p.updated_at";
@@ -132,9 +131,10 @@ public class AdminPresetService {
         String title = checkText(input.title(), 200, "title");
         int display = positive(input.displayOrder(), "displayOrder");
 
+        String activeBank = CurrentQuestionBank.currentVersion();
         Long activeCount = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM preset_exam_sets WHERE code = ? AND license_class = ? AND bank_version = ? AND status IN ('DRAFT', 'PUBLISHED')",
-                Long.class, code, license, BANK
+                Long.class, code, license, activeBank
         );
         if (activeCount != null && activeCount > 0L) {
             throw BusinessException.conflict("Mã bộ đề đã tồn tại trong danh sách đang hoạt động hoặc bản nháp.");
@@ -149,7 +149,7 @@ public class AdminPresetService {
         UUID logical = UUID.randomUUID();
         Integer maxVersion = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(version_number), 0) FROM preset_exam_sets WHERE license_class = ? AND bank_version = ? AND code = ?",
-                Integer.class, license, BANK, code
+                Integer.class, license, activeBank, code
         );
         int versionNumber = (maxVersion == null ? 0 : maxVersion) + 1;
 
@@ -157,7 +157,7 @@ public class AdminPresetService {
                 "INSERT INTO preset_exam_sets(id, logical_set_id, source_version_id, version_number, code, title, "
                         + "license_class, bank_version, total_questions, duration_minutes, display_order, status, is_active, has_missing_questions) "
                         + "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', FALSE, FALSE)",
-                id, logical, versionNumber, code, title, license, BANK, rule.totalQuestions(), duration, display
+                id, logical, versionNumber, code, title, license, activeBank, rule.totalQuestions(), duration, display
         );
         return detail(id);
     }
@@ -166,7 +166,7 @@ public class AdminPresetService {
     public Detail cloneVersion(UUID sourceId, UUID actor) {
         Detail origin = detail(sourceId);
         Summary s = origin.metadata();
-        if (!BANK.equals(s.bankVersion())) {
+        if (s.bankVersion() == null || "legacy-v1".equalsIgnoreCase(s.bankVersion())) {
             throw BusinessException.conflict("Không thể sao chép bộ đề thuộc ngân hàng cũ.");
         }
         if ("ARCHIVED".equals(s.status())) {
@@ -280,13 +280,14 @@ public class AdminPresetService {
             }
 
             List<Integer> candidates;
+            String activeBank = CurrentQuestionBank.currentVersion();
             if (pick.chapterId() != null) {
                 candidates = jdbc.query(
                         "SELECT id FROM questions WHERE bank_version = ? AND is_active = TRUE AND deleted_at IS NULL "
                                 + "AND content_builder_chapter_id = ? AND jsonb_exists(applicable_licenses, ?) "
                                 + "ORDER BY source_question_id, id",
                         (rs, r) -> rs.getInt(1),
-                        BANK, pick.chapterId(), old.licenseClass()
+                        activeBank, pick.chapterId(), old.licenseClass()
                 );
             } else {
                 candidates = jdbc.query(
@@ -294,7 +295,7 @@ public class AdminPresetService {
                                 + "AND chapter = ? AND jsonb_exists(applicable_licenses, ?) "
                                 + "ORDER BY source_question_id, id",
                         (rs, r) -> rs.getInt(1),
-                        BANK, pick.chapter(), old.licenseClass()
+                        activeBank, pick.chapter(), old.licenseClass()
                 );
             }
 
@@ -383,7 +384,7 @@ public class AdminPresetService {
                             rs.getLong("critical_count")
                     );
                 },
-                lic, BANK, lic
+                lic, CurrentQuestionBank.currentVersion(), lic
         );
     }
 
@@ -425,10 +426,11 @@ public class AdminPresetService {
                 + "AND (CAST(? AS integer) IS NULL OR source_question_id = ?) "
                 + "AND lower(question_text) LIKE ?";
         String like = "%" + (search == null ? "" : search.trim().toLowerCase(Locale.ROOT)) + "%";
+        String activeBank = CurrentQuestionBank.currentVersion();
         Long total = jdbc.queryForObject(
                 "SELECT count(*) FROM questions" + where,
                 Long.class,
-                BANK, lic, chapterId, chapterId, chapter, chapter, sourceId, sourceId, like
+                activeBank, lic, chapterId, chapterId, chapter, chapter, sourceId, sourceId, like
         );
         List<SelectableQuestion> items = jdbc.query(
                 "SELECT id, source_question_id, chapter, content_builder_chapter_id, chapter_title, question_text, media_file_id, "
@@ -444,7 +446,7 @@ public class AdminPresetService {
                         rs.getBoolean("critical_here"),
                         rs.getObject("media_file_id") != null
                 ),
-                lic, BANK, lic, chapterId, chapterId, chapter, chapter, sourceId, sourceId, like, take, skip
+                lic, activeBank, lic, chapterId, chapterId, chapter, chapter, sourceId, sourceId, like, take, skip
         );
         return new QuestionPage(total == null ? 0L : total, items, take, skip);
     }
@@ -453,7 +455,7 @@ public class AdminPresetService {
     public Matrix matrix(String licenseClass) {
         String license = license(licenseClass);
         ExamMatrix.Rule rule = ExamMatrix.forClass(license);
-        return new Matrix(license, BANK, null, rule.totalQuestions(), rule.durationMinutes(),
+        return new Matrix(license, CurrentQuestionBank.currentVersion(), null, rule.totalQuestions(), rule.durationMinutes(),
                 rule.requiredCorrect(), 1, new TreeMap<>(rule.ordinaryByChapter()),
                 null, null, false, false);
     }
@@ -531,9 +533,9 @@ public class AdminPresetService {
                     throw BusinessException.badRequest("ID câu hỏi không hợp lệ.");
                 }
                 Integer count = jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM questions WHERE id = ? AND bank_version = ? AND is_active = TRUE AND deleted_at IS NULL "
+                        "SELECT COUNT(*) FROM questions WHERE id = ? AND bank_version <> 'legacy-v1' AND is_active = TRUE AND deleted_at IS NULL "
                                 + "AND jsonb_exists(applicable_licenses, ?)",
-                        Integer.class, qId, BANK, licenseClass
+                        Integer.class, qId, licenseClass
                 );
                 if (count == null || count == 0) {
                     throw BusinessException.conflict("Câu hỏi #" + qId + " không hoạt động hoặc không thuộc hạng " + licenseClass);
@@ -555,7 +557,7 @@ public class AdminPresetService {
                     "SELECT id FROM questions WHERE bank_version = ? AND source_question_id = ? AND is_active = TRUE AND deleted_at IS NULL "
                             + "AND jsonb_exists(applicable_licenses, ?)",
                     (rs, rowNum) -> rs.getInt(1),
-                    BANK, source, licenseClass
+                    CurrentQuestionBank.currentVersion(), source, licenseClass
             );
             if (matched.size() != 1) {
                 throw BusinessException.conflict("Source question " + source + " is not eligible in bank/license");

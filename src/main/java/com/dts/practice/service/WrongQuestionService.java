@@ -22,9 +22,6 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class WrongQuestionService {
 
-    private static final String CURRENT_BANK_VERSION =
-            CurrentQuestionBank.currentVersion();
-
     private final WrongQuestionProgressService wrongQuestionProgressService;
     private final QuestionRepository questionRepository;
     private final QuestionMapper questionMapper;
@@ -38,7 +35,7 @@ public class WrongQuestionService {
         long total = wrongQuestionProgressService.countNeedsReview(
                 userId,
                 license,
-                CURRENT_BANK_VERSION
+                CurrentQuestionBank.currentVersion()
         );
 
         return new WrongQuestionOverviewResponse(
@@ -58,7 +55,7 @@ public class WrongQuestionService {
                 wrongQuestionProgressService.findNeedsReview(
                         userId,
                         license,
-                        CURRENT_BANK_VERSION
+                        CurrentQuestionBank.currentVersion()
                 );
 
         if (states.isEmpty()) {

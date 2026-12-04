@@ -40,8 +40,6 @@ import java.util.UUID;
 @Slf4j
 public class ContentBuilderQuestionSyncService {
 
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
-
     private final ContentBuilderQuestionClient client;
     private final QuestionRepository questionRepository;
     private final PresetExamSetRepository presetExamSetRepository;
@@ -52,12 +50,13 @@ public class ContentBuilderQuestionSyncService {
 
     @Transactional
     public SyncReport syncCurrentBank() {
-        RemoteBank remote = client.fetchCatalog(CURRENT_BANK);
+        String activeBank = CurrentQuestionBank.currentVersion();
+        RemoteBank remote = client.fetchCatalog(activeBank);
         if (remote == null || remote.questions() == null) {
             throw BusinessException.conflict("Content Builder returned an empty question catalog payload");
         }
 
-        List<Question> localRows = questionRepository.findByBankVersion(CURRENT_BANK);
+        List<Question> localRows = questionRepository.findByBankVersion(activeBank);
         Map<UUID, Question> byCbId = new HashMap<>();
         Map<Integer, Question> bySourceId = new HashMap<>();
         int maxSourceId = 600;
@@ -109,7 +108,7 @@ public class ContentBuilderQuestionSyncService {
                         .correctAnswer(item.correctAnswer())
                         .isCritical(item.isCritical())
                         .explanation(item.explanation())
-                        .bankVersion(CURRENT_BANK)
+                        .bankVersion(activeBank)
                         .sourceQuestionId(assignedSourceId)
                         .applicableLicenses(item.applicableLicenses())
                         .criticalLicenses(item.criticalLicenses() != null ? item.criticalLicenses() : List.of())
@@ -159,10 +158,10 @@ public class ContentBuilderQuestionSyncService {
 
         WarningsReport warnings = buildWarningsReport();
         log.info("Synced bank {}: inserted={}, updated={}, deleted={}, deactivated={}, replacementRequired={}",
-                CURRENT_BANK, inserted, updated, deleted, deactivated, warnings.replacementRequired());
+                activeBank, inserted, updated, deleted, deactivated, warnings.replacementRequired());
 
         return new SyncReport(
-                CURRENT_BANK,
+                activeBank,
                 remote.questions().size(),
                 inserted,
                 updated,
@@ -196,10 +195,16 @@ public class ContentBuilderQuestionSyncService {
                             event.chapterId()
                     );
                     if (chapterNum >= 1 && chapterNum <= 6 && event.chapterTitle() != null && !event.chapterTitle().isBlank()) {
+                        String eventBank = event.bankVersion() != null && !event.bankVersion().isBlank()
+                                ? event.bankVersion().trim()
+                                : CurrentQuestionBank.currentVersion();
+                        if (!"legacy-v1".equalsIgnoreCase(eventBank) && "CHAPTER_PUBLISHED".equals(event.eventType())) {
+                            CurrentQuestionBank.setCurrentVersion(eventBank);
+                        }
                         jdbcTemplate.update(
                                 "UPDATE question_bank_chapters SET title = ? WHERE bank_version = ? AND chapter = ?",
                                 event.chapterTitle().trim(),
-                                CURRENT_BANK,
+                                eventBank,
                                 chapterNum
                         );
                     }
@@ -219,13 +224,21 @@ public class ContentBuilderQuestionSyncService {
         String optionsJson = serializeKafkaOptions(event);
         int chapterNumber = event.chapterNumber() != null && event.chapterNumber() >= 0 ? event.chapterNumber() : 0;
         int questionVersion = event.questionVersion() != null && event.questionVersion() > 0 ? event.questionVersion() : 1;
+        String targetBank = event.bankVersion() != null && !event.bankVersion().isBlank()
+                ? event.bankVersion().trim()
+                : CurrentQuestionBank.currentVersion();
+        if (event.bankVersion() != null && !event.bankVersion().isBlank()
+                && !"legacy-v1".equalsIgnoreCase(targetBank)
+                && !targetBank.equals(CurrentQuestionBank.currentVersion())) {
+            CurrentQuestionBank.setCurrentVersion(targetBank);
+        }
 
         Question existing = questionRepository.findByContentBuilderQuestionId(event.contentBuilderQuestionId()).orElse(null);
         Question previous = existing == null && event.previousQuestionId() != null
                 ? questionRepository.findByContentBuilderQuestionId(event.previousQuestionId()).orElse(null)
                 : null;
         if (existing == null && previous == null && event.sourceQuestionId() != null) {
-            existing = questionRepository.findByBankVersionAndSourceQuestionId(CURRENT_BANK, event.sourceQuestionId()).orElse(null);
+            existing = questionRepository.findByBankVersionAndSourceQuestionId(targetBank, event.sourceQuestionId()).orElse(null);
         }
 
         if (previous != null && existing == null) {
@@ -234,30 +247,30 @@ public class ContentBuilderQuestionSyncService {
                 previous.setDeletedAt(Instant.now());
                 questionRepository.saveAndFlush(previous);
 
-                Question created = buildQuestionFromEvent(event, optionsJson, chapterNumber, questionVersion, previous.getSourceQuestionId());
+                Question created = buildQuestionFromEvent(event, optionsJson, chapterNumber, questionVersion, previous.getSourceQuestionId(), targetBank);
                 Question savedV2 = questionRepository.saveAndFlush(created);
 
                 previous.setReplacedByQuestionId(savedV2.getId());
                 questionRepository.save(previous);
             } else {
-                applyKafkaUpdates(previous, event, optionsJson, chapterNumber, questionVersion);
+                applyKafkaUpdates(previous, event, optionsJson, chapterNumber, questionVersion, targetBank);
                 previous.setContentBuilderQuestionId(event.contentBuilderQuestionId());
                 previous.setReplacedByQuestionId(null);
                 questionRepository.save(previous);
             }
         } else if (existing != null) {
-            applyKafkaUpdates(existing, event, optionsJson, chapterNumber, questionVersion);
+            applyKafkaUpdates(existing, event, optionsJson, chapterNumber, questionVersion, targetBank);
             existing.setContentBuilderQuestionId(event.contentBuilderQuestionId());
             existing.setReplacedByQuestionId(null);
             questionRepository.save(existing);
         } else {
-            Integer maxSource = questionRepository.findMaxSourceQuestionId(CURRENT_BANK);
+            Integer maxSource = questionRepository.findMaxSourceQuestionId(targetBank);
             int nextSource = Math.max(maxSource == null ? 600 : maxSource, 600) + 1;
             int assignedSourceId = event.sourceQuestionId() != null
-                    && questionRepository.findByBankVersionAndSourceQuestionId(CURRENT_BANK, event.sourceQuestionId()).isEmpty()
+                    && questionRepository.findByBankVersionAndSourceQuestionId(targetBank, event.sourceQuestionId()).isEmpty()
                     ? event.sourceQuestionId()
                     : nextSource;
-            Question created = buildQuestionFromEvent(event, optionsJson, chapterNumber, questionVersion, assignedSourceId);
+            Question created = buildQuestionFromEvent(event, optionsJson, chapterNumber, questionVersion, assignedSourceId, targetBank);
             questionRepository.save(created);
         }
 
@@ -298,7 +311,8 @@ public class ContentBuilderQuestionSyncService {
             String optionsJson,
             int chapterNumber,
             int questionVersion,
-            int sourceQuestionId
+            int sourceQuestionId,
+            String bankVersion
     ) {
         return Question.builder()
                 .chapter(chapterNumber)
@@ -307,7 +321,7 @@ public class ContentBuilderQuestionSyncService {
                 .correctAnswer(event.correctAnswer())
                 .isCritical(Boolean.TRUE.equals(event.isCritical()))
                 .explanation(event.explanation())
-                .bankVersion(CURRENT_BANK)
+                .bankVersion(bankVersion)
                 .sourceQuestionId(sourceQuestionId)
                 .applicableLicenses(event.applicableLicenses() == null || event.applicableLicenses().isEmpty()
                         ? List.of("A1", "A", "B1", "B", "C1", "C", "D1", "D2", "D", "BE", "C1E", "CE", "D1E", "D2E", "DE")
@@ -329,8 +343,10 @@ public class ContentBuilderQuestionSyncService {
             TheoryContentSyncEvent event,
             String optionsJson,
             int chapterNumber,
-            int questionVersion
+            int questionVersion,
+            String bankVersion
     ) {
+        target.setBankVersion(bankVersion);
         target.setChapter(chapterNumber);
         target.setContentBuilderChapterId(event.chapterId());
         target.setChapterTitle(event.chapterTitle());
@@ -393,7 +409,7 @@ public class ContentBuilderQuestionSyncService {
                         List.of(rs.getInt("question_id"))
                 ),
                 question.getId(),
-                CURRENT_BANK
+                question.getBankVersion()
         );
 
         List<QuotaWarning> quotaRisks = findQuotaRisksExcludingQuestion(question);
@@ -434,8 +450,8 @@ public class ContentBuilderQuestionSyncService {
         Question newQuestion = questionRepository.findById(newQuestionId)
                 .filter(q -> !Boolean.FALSE.equals(q.getIsActive()))
                 .orElseThrow(() -> BusinessException.notFound("Replacement question not found or inactive: " + newQuestionId));
-        if (!CURRENT_BANK.equals(newQuestion.getBankVersion())) {
-            throw BusinessException.badRequest("Replacement question must belong to bank " + CURRENT_BANK);
+        if (newQuestion.getBankVersion() == null || "legacy-v1".equalsIgnoreCase(newQuestion.getBankVersion())) {
+            throw BusinessException.badRequest("Replacement question cannot belong to legacy bank");
         }
 
         Integer existingEntry = jdbcTemplate.queryForObject(
@@ -530,7 +546,7 @@ public class ContentBuilderQuestionSyncService {
                         ELSE FALSE
                     END,
                     updated_at = NOW()
-                WHERE s.bank_version = ?
+                WHERE s.bank_version <> 'legacy-v1'
                   AND s.has_missing_questions IS DISTINCT FROM (
                       CASE
                           WHEN s.status IN ('PUBLISHED', 'DRAFT') THEN EXISTS(
@@ -543,8 +559,7 @@ public class ContentBuilderQuestionSyncService {
                           ELSE FALSE
                       END
                   )
-                """,
-                CURRENT_BANK
+                """
         );
     }
 
@@ -555,7 +570,7 @@ public class ContentBuilderQuestionSyncService {
                 FROM preset_exam_set_questions pq
                 JOIN preset_exam_sets s ON s.id = pq.preset_exam_set_id
                 JOIN questions q ON q.id = pq.question_id
-                WHERE s.bank_version = ?
+                WHERE s.bank_version <> 'legacy-v1'
                   AND s.status = 'PUBLISHED'
                   AND q.is_active = FALSE
                 ORDER BY s.license_class, s.display_order, s.code, pq.question_order
@@ -575,8 +590,7 @@ public class ContentBuilderQuestionSyncService {
                         }
                     });
                     builder.missingQuestionIds.add(rs.getInt("question_id"));
-                },
-                CURRENT_BANK
+                }
         );
         List<PresetWarning> affectedPresets = byPreset.values().stream()
                 .map(PresetWarningBuilder::build)
@@ -586,7 +600,7 @@ public class ContentBuilderQuestionSyncService {
     }
 
     private List<QuotaWarning> findQuotaRisksExcludingQuestion(Question excluded) {
-        List<Question> activeQuestions = questionRepository.findByBankVersion(CURRENT_BANK).stream()
+        List<Question> activeQuestions = questionRepository.findByBankVersion(CurrentQuestionBank.currentVersion()).stream()
                 .filter(q -> !Boolean.FALSE.equals(q.getIsActive()))
                 .filter(q -> excluded == null || !Objects.equals(q.getId(), excluded.getId()))
                 .toList();

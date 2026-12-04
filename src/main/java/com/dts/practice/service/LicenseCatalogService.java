@@ -15,7 +15,6 @@ import java.util.Map;
 @Transactional(readOnly = true)
 public class LicenseCatalogService {
 
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
     private static final String MOTORCYCLE = "Mô tô";
     private static final String CAR = "Ô tô";
     private static final String TRAILER = "Rơ moóc";
@@ -82,23 +81,24 @@ public class LicenseCatalogService {
     }
 
     private LicenseCatalogItemResponse toItem(Definition definition) {
+        String currentBank = CurrentQuestionBank.currentVersion();
         String license = definition.code();
         ExamMatrix.Rule rule = ExamMatrix.forClass(license);
 
         long actualTotal = questionRepository
-                .countByBankVersionAndLicenseClass(CURRENT_BANK, license);
+                .countByBankVersionAndLicenseClass(currentBank, license);
 
         long[] actualByChapter = new long[7];
         for (int chapter = 1; chapter <= 6; chapter++) {
             actualByChapter[chapter] = questionRepository
                     .countByBankVersionAndChapterAndLicenseClass(
-                            CURRENT_BANK, chapter, license
+                            currentBank, chapter, license
                     );
         }
 
         List<Question> criticalQuestions = questionRepository
                 .findCriticalByBankVersionAndLicenseClass(
-                        CURRENT_BANK, license
+                        currentBank, license
                 )
                 .stream()
                 .filter(question ->
@@ -161,7 +161,7 @@ public class LicenseCatalogService {
                 definition.group(),
                 "Hạng " + license,
                 definition.description(),
-                CURRENT_BANK,
+                currentBank,
                 actualTotal,
                 criticalQuestions.size(),
                 rule.totalQuestions(),

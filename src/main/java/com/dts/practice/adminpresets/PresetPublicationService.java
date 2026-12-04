@@ -27,7 +27,6 @@ import java.util.UUID;
  */
 @Service
 public class PresetPublicationService {
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
 
     private final JdbcTemplate jdbc;
     private final PresetExamSetValidator validator;
@@ -92,8 +91,8 @@ public class PresetPublicationService {
         if (row.status() != PresetExamSetStatus.DRAFT) {
             throw BusinessException.conflict("Chỉ có thể công bố bộ đề từ trạng thái Bản nháp (DRAFT).");
         }
-        if (!CURRENT_BANK.equals(row.bankVersion())) {
-            throw BusinessException.conflict("Ngân hàng câu hỏi của bộ đề không còn là bản hiện hành.");
+        if (row.bankVersion() == null || "legacy-v1".equalsIgnoreCase(row.bankVersion())) {
+            throw BusinessException.conflict("Ngân hàng câu hỏi của bộ đề không còn hợp lệ.");
         }
 
         validatePresetEntries(row);
@@ -376,9 +375,9 @@ public class PresetPublicationService {
 
     private void verifyEligibleReplacement(int questionId, String licenseClass) {
         Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM questions WHERE id = ? AND bank_version = ? AND is_active = TRUE AND deleted_at IS NULL "
+                "SELECT COUNT(*) FROM questions WHERE id = ? AND bank_version <> 'legacy-v1' AND is_active = TRUE AND deleted_at IS NULL "
                         + "AND jsonb_exists(applicable_licenses, ?)",
-                Integer.class, questionId, CURRENT_BANK, licenseClass
+                Integer.class, questionId, licenseClass
         );
         if (count == null || count == 0) {
             throw BusinessException.conflict("Câu hỏi thay thế #" + questionId + " không hoạt động hoặc không thuộc hạng " + licenseClass);

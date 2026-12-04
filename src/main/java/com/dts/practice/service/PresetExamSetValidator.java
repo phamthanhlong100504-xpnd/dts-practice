@@ -24,8 +24,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class PresetExamSetValidator {
 
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
-
     private final PresetExamSetQuestionRepository presetQuestionRepository;
     private final QuestionRepository questionRepository;
 
@@ -48,7 +46,7 @@ public class PresetExamSetValidator {
     }
 
     private ValidatedPreset validateContent(PresetExamSet set, List<PresetExamSetQuestion> entries) {
-        if (!CURRENT_BANK.equals(set.getBankVersion())) {
+        if (set.getBankVersion() == null || set.getBankVersion().isBlank() || "legacy-v1".equalsIgnoreCase(set.getBankVersion())) {
             throw invalid(set, "không thuộc bộ câu hỏi hiện hành");
         }
 
@@ -104,7 +102,7 @@ public class PresetExamSetValidator {
                 );
             }
 
-            if (!CURRENT_BANK.equals(question.getBankVersion())
+            if ("legacy-v1".equalsIgnoreCase(question.getBankVersion())
                     || question.getApplicableLicenses() == null
                     || !question.getApplicableLicenses().contains(set.getLicenseClass())) {
                 throw invalid(

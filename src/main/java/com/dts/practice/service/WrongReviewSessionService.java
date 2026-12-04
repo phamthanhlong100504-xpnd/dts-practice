@@ -24,9 +24,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class WrongReviewSessionService {
 
-    private static final String CURRENT_BANK =
-            CurrentQuestionBank.currentVersion();
-
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final WrongQuestionProgressService wrongQuestionProgressService;
@@ -41,7 +38,7 @@ public class WrongReviewSessionService {
 
         // Serialize concurrent starts for the same user, license and bank.
         // The partial unique index is the second layer of protection.
-        String lockKey = userId + ":" + license + ":" + CURRENT_BANK;
+        String lockKey = userId + ":" + license + ":" + CurrentQuestionBank.currentVersion();
         jdbcTemplate.query(
                 "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))",
                 (RowCallbackHandler) rs -> {},
@@ -60,7 +57,7 @@ public class WrongReviewSessionService {
                 (rs, rowNum) -> rs.getObject("id", UUID.class),
                 userId,
                 license,
-                CURRENT_BANK
+                CurrentQuestionBank.currentVersion()
         );
 
         if (!active.isEmpty()) {
@@ -71,7 +68,7 @@ public class WrongReviewSessionService {
                 wrongQuestionProgressService.findNeedsReview(
                         userId,
                         license,
-                        CURRENT_BANK
+                        CurrentQuestionBank.currentVersion()
                 );
 
         if (snapshot.isEmpty()) {
@@ -92,7 +89,7 @@ public class WrongReviewSessionService {
                 (rs, rowNum) -> rs.getObject(1, UUID.class),
                 userId,
                 license,
-                CURRENT_BANK,
+                CurrentQuestionBank.currentVersion(),
                 snapshot.size(),
                 snapshot.get(0).questionId(),
                 snapshot.size()
@@ -181,7 +178,7 @@ public class WrongReviewSessionService {
         }
 
         SessionRow session = sessions.get(0);
-        if (!CURRENT_BANK.equals(session.bankVersion())) {
+        if (!CurrentQuestionBank.currentVersion().equals(session.bankVersion())) {
             throw BusinessException.conflict(
                     "Question bank version changed; start a new review"
             );

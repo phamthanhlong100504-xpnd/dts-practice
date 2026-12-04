@@ -22,9 +22,6 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class QuestionService {
 
-    private static final String CURRENT_BANK_VERSION =
-        CurrentQuestionBank.currentVersion();
-
     private static final Set<String> LICENSE_CLASSES = Set.of(
             "A1", "A", "B1", "B", "C1", "C", "D1", "D2", "D",
             "BE", "C1E", "CE", "D1E", "D2E", "DE"
@@ -48,11 +45,11 @@ public class QuestionService {
         List<Question> questions = license == null
                 ? questionRepository
                     .findByBankVersionAndChapterOrderBySourceQuestionIdAsc(
-                            CURRENT_BANK_VERSION, chapterId
+                            CurrentQuestionBank.currentVersion(), chapterId
                     )
                 : questionRepository
                     .findByBankVersionAndChapterAndLicenseClass(
-                            CURRENT_BANK_VERSION, chapterId, license
+                            CurrentQuestionBank.currentVersion(), chapterId, license
                     );
 
         List<QuestionResponse> responses =
@@ -64,7 +61,7 @@ public class QuestionService {
 
         Set<Integer> criticalIds = questionRepository
                 .findCriticalByBankVersionAndLicenseClass(
-                        CURRENT_BANK_VERSION, license
+                        CurrentQuestionBank.currentVersion(), license
                 )
                 .stream()
                 .map(Question::getId)
@@ -99,7 +96,7 @@ public class QuestionService {
 
         Boolean isCritical = questionRepository.findCriticalFlagForLicense(
                 id,
-                CURRENT_BANK_VERSION,
+                CurrentQuestionBank.currentVersion(),
                 license
         ).orElseThrow(() ->
                 BusinessException.notFound("Question not found: " + id)
@@ -118,11 +115,11 @@ public class QuestionService {
         List<Question> questions = license == null
                 ? questionRepository
                     .findByBankVersionAndIsCriticalTrueOrderBySourceQuestionIdAsc(
-                            CURRENT_BANK_VERSION
+                            CurrentQuestionBank.currentVersion()
                     )
                 : questionRepository
                     .findCriticalByBankVersionAndLicenseClass(
-                            CURRENT_BANK_VERSION, license
+                            CurrentQuestionBank.currentVersion(), license
                     );
 
         return questionMapper.toResponseList(questions);
@@ -136,9 +133,9 @@ public class QuestionService {
         String license = normalizeLicenseClass(licenseClass);
 
         return license == null
-                ? questionRepository.countByBankVersion(CURRENT_BANK_VERSION)
+                ? questionRepository.countByBankVersion(CurrentQuestionBank.currentVersion())
                 : questionRepository.countByBankVersionAndLicenseClass(
-                        CURRENT_BANK_VERSION, license
+                        CurrentQuestionBank.currentVersion(), license
                 );
     }
 
@@ -151,11 +148,11 @@ public class QuestionService {
 
         return license == null
                 ? questionRepository.countByBankVersionAndChapter(
-                        CURRENT_BANK_VERSION, chapter
+                        CurrentQuestionBank.currentVersion(), chapter
                 )
                 : questionRepository
                     .countByBankVersionAndChapterAndLicenseClass(
-                            CURRENT_BANK_VERSION, chapter, license
+                            CurrentQuestionBank.currentVersion(), chapter, license
                     );
     }
 

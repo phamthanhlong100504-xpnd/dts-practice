@@ -25,9 +25,6 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class CriticalQuestionProgressService {
 
-    private static final String CURRENT_BANK_VERSION =
-        CurrentQuestionBank.currentVersion();
-
     private final CriticalQuestionProgressRepository progressRepository;
     private final QuestionRepository questionRepository;
 
@@ -40,7 +37,7 @@ public class CriticalQuestionProgressService {
         // Repository này đã sắp câu theo source_question_id tăng dần.
         List<Question> questions =
                 questionRepository.findCriticalByBankVersionAndLicenseClass(
-                        CURRENT_BANK_VERSION,
+                        CurrentQuestionBank.currentVersion(),
                         license
                 );
 
@@ -52,7 +49,7 @@ public class CriticalQuestionProgressService {
                 progressRepository.findByUserIdAndLicenseClassAndBankVersion(
                         userId,
                         license,
-                        CURRENT_BANK_VERSION
+                        CurrentQuestionBank.currentVersion()
                 );
 
         Set<Integer> learnedIds = new HashSet<>();

@@ -19,9 +19,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CriticalAnswerService {
 
-    private static final String CURRENT_BANK =
-            CurrentQuestionBank.currentVersion();
-
     private final JdbcTemplate jdbcTemplate;
     private final com.dts.practice.client.ProgressSyncClient progressSyncClient;
 
@@ -65,7 +62,7 @@ public class CriticalAnswerService {
             );
         }
 
-        if (!CURRENT_BANK.equals(session.bankVersion())) {
+        if (!CurrentQuestionBank.currentVersion().equals(session.bankVersion())) {
             throw BusinessException.conflict(
                     "Question bank version changed"
             );
@@ -102,7 +99,7 @@ public class CriticalAnswerService {
                 answer,
                 request.sessionId(),
                 request.questionId(),
-                CURRENT_BANK,
+                CurrentQuestionBank.currentVersion(),
                 license,
                 license
         );
@@ -194,7 +191,7 @@ public class CriticalAnswerService {
         progressSyncClient.syncQuestionProgress(
                 userId,
                 license,
-                CURRENT_BANK,
+                CurrentQuestionBank.currentVersion(),
                 request.questionId(),
                 1,
                 true,

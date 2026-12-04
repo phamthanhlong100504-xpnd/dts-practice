@@ -24,8 +24,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class QuestionBankImportService {
 
-    private static final String BANK_VERSION = CurrentQuestionBank.currentVersion();
-
     private static final Set<String> LICENSES = Set.of(
             "A1", "A", "B1", "B", "C1", "C", "D1", "D2", "D",
             "BE", "C1E", "CE", "D1E", "D2E", "DE"
@@ -73,12 +71,12 @@ public class QuestionBankImportService {
         Long existing = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM questions WHERE bank_version = ?",
                 Long.class,
-                BANK_VERSION
+                CurrentQuestionBank.currentVersion()
         );
 
         if (existing != null && existing > 0) {
             throw BusinessException.conflict(
-                    "Question bank " + BANK_VERSION + " has already been imported"
+                    "Question bank " + CurrentQuestionBank.currentVersion() + " has already been imported"
             );
         }
 
@@ -101,7 +99,7 @@ public class QuestionBankImportService {
             statement.setString(4, question.correctAnswer());
             statement.setBoolean(5, question.isCritical());
             statement.setString(6, question.explanation());
-            statement.setString(7, BANK_VERSION);
+            statement.setString(7, CurrentQuestionBank.currentVersion());
             statement.setInt(8, question.sourceQuestionId());
             statement.setString(9, row.applicableLicensesJson());
             statement.setString(10, row.criticalLicensesJson());
@@ -119,7 +117,7 @@ public class QuestionBankImportService {
 
     private void validateBank(ImportQuestionBankRequest request) {
         if (request == null
-                || !BANK_VERSION.equals(request.bankVersion())
+                || !CurrentQuestionBank.currentVersion().equals(request.bankVersion())
                 || request.questions() == null
                 || request.questions().size() != 600) {
             throw BusinessException.badRequest("Expected the complete 2026 question bank");
