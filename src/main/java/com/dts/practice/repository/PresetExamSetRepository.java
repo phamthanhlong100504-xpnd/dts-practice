@@ -14,7 +14,7 @@ public interface PresetExamSetRepository
 
     default List<PresetExamSet> findByLicenseClassAndBankVersionAndStatusOrderByDisplayOrderAscCodeAsc(
             String licenseClass, String bankVersion, PresetExamSetStatus status) {
-        return findActivePublishedVersions(licenseClass,bankVersion,status.name());
+        return findActivePublishedVersions(licenseClass, status.name());
     }
 
     @Query(value = "SELECT p.* FROM preset_exam_sets p " +
@@ -25,7 +25,6 @@ public interface PresetExamSetRepository
     List<PresetExamSet>
     findActivePublishedVersions(
             @Param("licenseClass") String licenseClass,
-            @Param("bankVersion") String bankVersion,
             @Param("status") String status
     );
 
