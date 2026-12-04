@@ -201,7 +201,7 @@ class ContentBuilderQuestionSyncServiceTest {
             when(rs.getInt("question_id")).thenReturn(103);
             handler.processRow(rs);
             return null;
-        }).when(jdbcTemplate).query(anyString(), any(RowCallbackHandler.class), eq(CURRENT_BANK));
+        }).when(jdbcTemplate).query(anyString(), any(RowCallbackHandler.class));
 
         Cache cache = mock(Cache.class);
         when(cacheManager.getCacheNames()).thenReturn(List.of("questionBank"));
