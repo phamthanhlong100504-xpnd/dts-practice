@@ -95,9 +95,17 @@ public class AdminPresetService {
             }
         }
 
-        String orderBy = "ARCHIVED".equals(effectiveScope)
-                ? " ORDER BY p.updated_at DESC, p.license_class ASC, p.code ASC, p.version_number DESC, p.id "
-                : " ORDER BY p.has_missing_questions DESC, p.license_class ASC, p.display_order ASC, p.code ASC, p.version_number DESC, p.id ";
+        String orderBy = switch (effectiveScope) {
+            case "ARCHIVED" -> " ORDER BY p.updated_at DESC, p.license_class ASC, p.code ASC, p.version_number DESC, p.id ";
+            case "ACTIVE" -> """
+                     ORDER BY p.display_order ASC,
+                         (SELECT first_version.created_at FROM preset_exam_sets first_version
+                          WHERE first_version.logical_set_id = p.logical_set_id
+                          ORDER BY first_version.version_number ASC LIMIT 1) DESC,
+                         p.license_class ASC, p.code ASC, p.version_number DESC, p.id
+                    """;
+            default -> " ORDER BY p.has_missing_questions DESC, p.license_class ASC, p.display_order ASC, p.code ASC, p.version_number DESC, p.id ";
+        };
 
         Long total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM preset_exam_sets p" + where,
@@ -131,9 +139,10 @@ public class AdminPresetService {
     @Transactional
     public Detail create(Create input, UUID actor) {
         String license = license(input.licenseClass());
-        String code = checkText(input.code(), 32, "code");
+        UUID logical = UUID.randomUUID();
+        String code = input.code() == null ? logical.toString().replace("-", "") : checkText(input.code(), 32, "code");
         String title = checkText(input.title(), 200, "title");
-        int display = positive(input.displayOrder(), "displayOrder");
+        int display = input.displayOrder() == null ? 1 : positive(input.displayOrder(), "displayOrder");
 
         String activeBank = CurrentQuestionBank.currentVersion();
         Long activeCount = jdbc.queryForObject(
@@ -150,7 +159,6 @@ public class AdminPresetService {
                 : rule.durationMinutes();
 
         UUID id = UUID.randomUUID();
-        UUID logical = UUID.randomUUID();
         Integer maxVersion = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(version_number), 0) FROM preset_exam_sets WHERE license_class = ? AND bank_version = ? AND code = ?",
                 Integer.class, license, activeBank, code
