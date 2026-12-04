@@ -290,4 +290,32 @@ class KafkaContentSyncAndPresetWorkflowTest {
         verify(presetExamSetRepository, never()).delete(any());
         verify(presetExamSetRepository, never()).deleteAll(any());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateDurationAllowsPublishedPresetAndRejectsArchivedOrOutOfRange() {
+        JdbcTemplate mockJdbc = mock(JdbcTemplate.class);
+        AdminPresetService adminService = new AdminPresetService(mockJdbc, validator);
+        UUID publishedId = UUID.randomUUID();
+        UUID archivedId = UUID.randomUUID();
+
+        var publishedSummary = new com.dts.practice.adminpresets.AdminPresetModels.Summary(
+                publishedId, publishedId, null, "DE_01", "Đề 1", "A", BANK, 1, 25, 19, 1, "PUBLISHED", 1L, "PUBLISHED", Instant.now(), false, false, true
+        );
+        lenient().when(mockJdbc.query(contains("FROM preset_exam_sets p WHERE p.id = ?"), any(RowMapper.class), eq(publishedId)))
+                .thenReturn(List.of(publishedSummary));
+        lenient().when(mockJdbc.query(contains("FROM preset_exam_set_questions pq"), any(RowMapper.class), eq("A"), eq(publishedId)))
+                .thenReturn(List.of());
+
+        adminService.updateDuration(publishedId, 25);
+        verify(mockJdbc).update(contains("SET duration_minutes = ?"), eq(25), eq(publishedId));
+
+        var archivedSummary = new com.dts.practice.adminpresets.AdminPresetModels.Summary(
+                archivedId, archivedId, null, "DE_02", "Đề 2", "A", BANK, 1, 25, 19, 2, "ARCHIVED", 1L, "ARCHIVED", Instant.now(), false, false, false
+        );
+        lenient().when(mockJdbc.query(contains("FROM preset_exam_sets p WHERE p.id = ?"), any(RowMapper.class), eq(archivedId)))
+                .thenReturn(List.of(archivedSummary));
+        assertThrows(BusinessException.class, () -> adminService.updateDuration(archivedId, 25));
+        assertThrows(BusinessException.class, () -> adminService.updateDuration(publishedId, 0));
+    }
 }

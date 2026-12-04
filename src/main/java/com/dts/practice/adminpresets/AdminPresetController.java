@@ -70,6 +70,15 @@ public class AdminPresetController {
         return noStore(service.edit(id, request, user.userId()));
     }
 
+    @PatchMapping("/presets/{id}/duration")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:update')")
+    public ResponseEntity<ApiResponse<Detail>> updateDuration(
+            @PathVariable UUID id,
+            @RequestBody DurationUpdate request
+    ) {
+        return noStore(service.updateDuration(id, request == null ? null : request.durationMinutes()));
+    }
+
     @PutMapping("/presets/{id}/questions")
     @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:update')")
     public ResponseEntity<ApiResponse<Detail>> questions(
