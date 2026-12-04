@@ -27,8 +27,6 @@ import java.util.stream.Collectors;
 
 @Service
 public class ExamRetryService {
-
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
     private static final String ACTIVE_INDEX =
             "uq_exams_one_active_per_user_license";
 
@@ -68,7 +66,7 @@ public class ExamRetryService {
         }
 
         // Lịch sử legacy vẫn xem được, nhưng không đưa câu cũ vào bài mới.
-        if (!CURRENT_BANK.equals(source.getBankVersion())) {
+        if (!CurrentQuestionBank.currentVersion().equals(source.getBankVersion())) {
             throw BusinessException.of(
                     "RETRY_BANK_UNAVAILABLE",
                     "This question bank is no longer available for retry",

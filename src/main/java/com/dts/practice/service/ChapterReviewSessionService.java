@@ -23,9 +23,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ChapterReviewSessionService {
 
-    private static final String CURRENT_BANK =
-            CurrentQuestionBank.currentVersion();
-
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
 
@@ -40,7 +37,7 @@ public class ChapterReviewSessionService {
 
         // Hai request start đồng thời phải trỏ về cùng một phiên đang dở.
         String lockKey = "chapter-review:" + userId + ":" + license
-                + ":" + CURRENT_BANK + ":" + chapterId;
+                + ":" + CurrentQuestionBank.currentVersion() + ":" + chapterId;
 
         jdbcTemplate.query(
                 "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))",
@@ -59,7 +56,7 @@ public class ChapterReviewSessionService {
                 FOR UPDATE
                 """,
                 (rs, rowNum) -> rs.getObject("id", UUID.class),
-                userId, license, CURRENT_BANK, chapterId
+                userId, license, CurrentQuestionBank.currentVersion(), chapterId
         );
 
         if (!active.isEmpty()) {
@@ -78,7 +75,7 @@ public class ChapterReviewSessionService {
                         rs.getInt("id"),
                         rowNum + 1
                 ),
-                CURRENT_BANK, chapterId, license
+                CurrentQuestionBank.currentVersion(), chapterId, license
         );
 
         if (snapshot.isEmpty()) {
@@ -103,7 +100,7 @@ public class ChapterReviewSessionService {
                   )
                 """,
                 Long.class,
-                userId, license, CURRENT_BANK, chapterId
+                userId, license, CurrentQuestionBank.currentVersion(), chapterId
         );
 
         if (learned == null || learned != snapshot.size()) {
@@ -130,7 +127,7 @@ public class ChapterReviewSessionService {
                 (rs, rowNum) -> rs.getObject(1, UUID.class),
                 userId,
                 license,
-                CURRENT_BANK,
+                CurrentQuestionBank.currentVersion(),
                 chapterId,
                 snapshot.get(0).questionId(),
                 snapshot.size()
@@ -632,7 +629,7 @@ public class ChapterReviewSessionService {
 
         Session session = rows.get(0);
 
-        if (!CURRENT_BANK.equals(
+        if (!CurrentQuestionBank.currentVersion().equals(
                 session.bankVersion()
         )) {
             throw BusinessException.conflict(

@@ -20,7 +20,7 @@ public interface PresetExamSetRepository
     @Query(value = "SELECT p.* FROM preset_exam_sets p " +
             "JOIN admin_preset_active_versions a ON a.logical_set_id=p.logical_set_id " +
             "AND a.active_version_id=p.id " +
-            "WHERE p.license_class=:licenseClass AND p.bank_version=:bankVersion " +
+            "WHERE p.license_class=:licenseClass " +
             "AND p.status=:status ORDER BY p.display_order ASC,p.code ASC", nativeQuery=true)
     List<PresetExamSet>
     findActivePublishedVersions(

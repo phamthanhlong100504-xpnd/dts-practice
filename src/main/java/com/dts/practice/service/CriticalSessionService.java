@@ -25,8 +25,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CriticalSessionService {
 
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
-
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final com.dts.practice.client.ProgressSyncClient progressSyncClient;
@@ -53,7 +51,7 @@ public class CriticalSessionService {
         }
 
         String lockKey =
-                "critical:" + userId + ":" + license + ":" + CURRENT_BANK;
+                "critical:" + userId + ":" + license + ":" + CurrentQuestionBank.currentVersion();
 
         jdbcTemplate.query(
                 "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))",
@@ -74,7 +72,7 @@ public class CriticalSessionService {
                         rs.getObject("id", UUID.class),
                         rs.getString("mode")
                 ),
-                userId, license, CURRENT_BANK
+                userId, license, CurrentQuestionBank.currentVersion()
         );
 
         ActiveSession current = active.isEmpty() ? null : active.get(0);
@@ -131,7 +129,7 @@ public class CriticalSessionService {
                             answeredAt
                     );
                 },
-                CURRENT_BANK, license
+                CurrentQuestionBank.currentVersion(), license
         );
 
         if (snapshot.isEmpty()) {
@@ -201,7 +199,7 @@ public class CriticalSessionService {
                 RETURNING id
                 """,
                 (rs, rowNum) -> rs.getObject(1, UUID.class),
-                userId, license, CURRENT_BANK, mode,
+                userId, license, CurrentQuestionBank.currentVersion(), mode,
                 cursor, snapshot.size()
         );
 

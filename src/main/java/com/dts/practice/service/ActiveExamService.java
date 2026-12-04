@@ -21,8 +21,6 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class ActiveExamService {
 
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
-
     private final ExamRepository examRepository;
     private final ExamAnswerRepository examAnswerRepository;
 
@@ -38,7 +36,7 @@ public class ActiveExamService {
                 .findFirstByUserIdAndExamTypeAndBankVersionAndStatusInOrderByStartedAtDesc(
                         userId,
                         licenseClass,
-                        CURRENT_BANK,
+                        CurrentQuestionBank.currentVersion(),
                         List.of(ExamStatus.IN_PROGRESS, ExamStatus.PAUSED)
                 )
                 .orElse(null);

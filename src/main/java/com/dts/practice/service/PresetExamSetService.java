@@ -40,7 +40,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PresetExamSetService {
 
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
     private static final String ACTIVE_INDEX =
             "uq_exams_one_active_per_user_license";
 
@@ -64,7 +63,7 @@ public class PresetExamSetService {
         List<PresetExamSet> sets = presetExamSetRepository
                 .findByLicenseClassAndBankVersionAndStatusOrderByDisplayOrderAscCodeAsc(
                         license,
-                        CURRENT_BANK,
+                        CurrentQuestionBank.currentVersion(),
                         PresetExamSetStatus.PUBLISHED
                 );
 
@@ -99,7 +98,7 @@ public class PresetExamSetService {
                 .findByUserIdAndPresetExamSetIdInAndBankVersionOrderByStartedAtDesc(
                         userId,
                         allAttemptSetIds,
-                        CURRENT_BANK
+                        CurrentQuestionBank.currentVersion()
                 );
 
         Map<UUID, List<Exam>> attemptsByLogical = new HashMap<>();
@@ -138,7 +137,7 @@ public class PresetExamSetService {
                 .findById(presetSetId)
                 .filter(item ->
                         item.getStatus() == PresetExamSetStatus.PUBLISHED
-                                && CURRENT_BANK.equals(item.getBankVersion())
+                                && !"legacy-v1".equalsIgnoreCase(item.getBankVersion())
                 )
                 .orElseThrow(() ->
                         BusinessException.notFound(
@@ -174,7 +173,7 @@ public class PresetExamSetService {
                 .findByUserIdAndPresetExamSetIdInAndBankVersionOrderByStartedAtDesc(
                         user.userId(),
                         List.of(set.getId()),
-                        CURRENT_BANK
+                        set.getBankVersion()
                 );
 
         for (Exam attempt : sameSetAttempts) {
@@ -254,7 +253,7 @@ public class PresetExamSetService {
                 .username(user.username())
                 .fullName(fullName)
                 .examType(set.getLicenseClass())
-                .bankVersion(CURRENT_BANK)
+                .bankVersion(set.getBankVersion())
                 .presetExamSetId(set.getId())
                 .criticalQuestionId(validated.criticalQuestionId())
                 .questionIds(questionIds)

@@ -14,8 +14,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CriticalCursorService {
 
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
-
     private final JdbcTemplate jdbcTemplate;
     private final CriticalSessionService criticalSessionService;
 
@@ -37,7 +35,7 @@ public class CriticalCursorService {
             throw BusinessException.notFound("Critical-question session not found");
         }
         Session session = sessions.get(0);
-        if (!CURRENT_BANK.equals(session.bankVersion())) {
+        if (!CurrentQuestionBank.currentVersion().equals(session.bankVersion())) {
             throw BusinessException.conflict("Question bank version changed");
         }
         if (!"IN_PROGRESS".equals(session.status())) {
@@ -53,7 +51,7 @@ public class CriticalCursorService {
                   AND jsonb_exists(q.critical_licenses, ?)
                   AND jsonb_exists(q.applicable_licenses, ?)
                 """, (rs, rowNum) -> rs.getInt("question_order"),
-                sessionId, questionId, CURRENT_BANK,
+                sessionId, questionId, CurrentQuestionBank.currentVersion(),
                 session.licenseClass(), session.licenseClass());
         if (positions.size() != 1) {
             throw BusinessException.badRequest(

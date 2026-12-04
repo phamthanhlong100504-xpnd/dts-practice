@@ -41,8 +41,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Transactional
 public class ExamService {
-
-    private static final String CURRENT_BANK = CurrentQuestionBank.currentVersion();
     private static final String ACTIVE_INDEX =
             "uq_exams_one_active_per_user_license";
     private static final int LEGACY_REQUIRED_CORRECT = 21;
@@ -107,7 +105,7 @@ public class ExamService {
 
         List<Question> criticalQuestions =
                 questionRepository.findRandomExamCritical(
-                        CURRENT_BANK,
+                        CurrentQuestionBank.currentVersion(),
                         licenseClass
                 );
 
@@ -126,7 +124,7 @@ public class ExamService {
                 : rule.ordinaryByChapter().entrySet()) {
             List<Question> ordinary =
                     questionRepository.findRandomExamOrdinary(
-                            CURRENT_BANK,
+                            CurrentQuestionBank.currentVersion(),
                             licenseClass,
                             quota.getKey(),
                             quota.getValue()
@@ -165,7 +163,7 @@ public class ExamService {
                                 : user.username()
                 )
                 .examType(licenseClass)
-                .bankVersion(CURRENT_BANK)
+                .bankVersion(CurrentQuestionBank.currentVersion())
                 .criticalQuestionId(criticalQuestionId)
                 .questionIds(selectedIds)
                 .currentQuestionId(selectedIds.get(0))

@@ -13,6 +13,7 @@ import com.dts.practice.repository.PresetExamSetQuestionRepository;
 import com.dts.practice.repository.PresetExamSetRepository;
 import com.dts.practice.repository.QuestionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -60,6 +61,11 @@ class KafkaContentSyncAndPresetWorkflowTest {
                 new ObjectMapper(),
                 cacheManager
         );
+    }
+
+    @AfterEach
+    void resetBankVersion() {
+        CurrentQuestionBank.setCurrentVersion(CurrentQuestionBank.DEFAULT_VERSION);
     }
 
     @Test
@@ -128,7 +134,7 @@ class KafkaContentSyncAndPresetWorkflowTest {
         assertNotNull(v1.getDeletedAt());
         assertEquals(705, v1.getReplacedByQuestionId());
         verify(questionRepository).save(v1);
-        verify(jdbcTemplate).update(contains("SET has_missing_questions = CASE"), eq(BANK));
+        verify(jdbcTemplate).update(contains("SET has_missing_questions = CASE"));
     }
 
     @Test
@@ -235,5 +241,53 @@ class KafkaContentSyncAndPresetWorkflowTest {
         BusinessException olderEx = assertThrows(BusinessException.class,
                 () -> adminService.cloneVersion(stalePublished.id(), UUID.randomUUID()));
         assertTrue(olderEx.getMessage().contains("bản nháp") || olderEx.getMessage().contains("phiên bản mới nhất"));
+    }
+
+    @Test
+    void officialBankVersionImportPromotesCurrentQuestionBankWithoutDeletingPresets() {
+        UUID v2QuestionId = UUID.randomUUID();
+        UUID v2ChapterId = UUID.randomUUID();
+        when(questionRepository.findByContentBuilderQuestionId(v2QuestionId)).thenReturn(Optional.empty());
+        when(questionRepository.findByBankVersionAndSourceQuestionId("dts-2026-600-v2", 1)).thenReturn(Optional.empty());
+        when(questionRepository.findMaxSourceQuestionId("dts-2026-600-v2")).thenReturn(0);
+        when(questionRepository.save(any(Question.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TheoryContentSyncEvent event = new TheoryContentSyncEvent(
+                UUID.randomUUID(),
+                "QUESTION_PUBLISHED",
+                Instant.now(),
+                v2QuestionId,
+                null,
+                v2QuestionId,
+                1,
+                "dts-2026-600-v2",
+                1,
+                "SINGLE_CHOICE",
+                "Câu hỏi ngân hàng mới v2",
+                List.of(
+                        new TheoryContentSyncEvent.OptionPayload("A", "Đúng", true, 0),
+                        new TheoryContentSyncEvent.OptionPayload("B", "Sai", false, 1)
+                ),
+                "A",
+                false,
+                List.of("A1", "A", "B"),
+                List.of(),
+                "Giải thích",
+                null,
+                v2ChapterId,
+                1,
+                "Chương 1 mới",
+                "PUBLISHED",
+                null
+        );
+
+        syncService.handleKafkaEvent(event);
+
+        assertEquals("dts-2026-600-v2", CurrentQuestionBank.currentVersion());
+        ArgumentCaptor<Question> captor = ArgumentCaptor.forClass(Question.class);
+        verify(questionRepository).save(captor.capture());
+        assertEquals("dts-2026-600-v2", captor.getValue().getBankVersion());
+        verify(presetExamSetRepository, never()).delete(any());
+        verify(presetExamSetRepository, never()).deleteAll(any());
     }
 }

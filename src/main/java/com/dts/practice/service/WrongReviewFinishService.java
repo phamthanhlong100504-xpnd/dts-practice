@@ -16,9 +16,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class WrongReviewFinishService {
 
-    private static final String CURRENT_BANK =
-            CurrentQuestionBank.currentVersion();
-
     private final JdbcTemplate jdbcTemplate;
     private final WrongQuestionProgressService wrongQuestionProgressService;
     private final WrongReviewSessionService wrongReviewSessionService;
@@ -56,7 +53,7 @@ public class WrongReviewFinishService {
 
         Session session = sessions.get(0);
 
-        if (!CURRENT_BANK.equals(session.bankVersion())) {
+        if (!CurrentQuestionBank.currentVersion().equals(session.bankVersion())) {
             throw BusinessException.conflict(
                     "Question bank version changed; start a new review"
             );
