@@ -43,7 +43,7 @@ public class SimulationExamMediaClient implements AutoCloseable {
             URI url=URI.create(v.url());Instant now=Instant.now();
             if(!row.id.equals(v.sessionId())||frame.position!=v.position()||!frame.playbackId.equals(v.playbackEventId())||!row.bank.equals(v.bankVersion())
                     ||!row.manifest.equals(v.manifestSha256())||!frame.snapshot.videoMediaId().equals(v.mediaId())||!"video/mp4".equals(v.mimeType())||frame.duration!=v.durationMs()
-                    ||!(review?"REVIEW":"CURRENT").equals(v.usage())||v.expiredAt()==null||!v.expiredAt().toInstant().isAfter(now.plusSeconds(5))||v.expiredAt().toInstant().isAfter(now.plusSeconds(310))
+                    ||!(review?"REVIEW":"CURRENT").equals(v.usage())||v.expiredAt()==null||!v.expiredAt().toInstant().isAfter(now.plusSeconds(5))||v.expiredAt().toInstant().isAfter(now.plusSeconds(420))
                     ||!List.of("http","https").contains(url.getScheme())||url.getHost()==null||url.getUserInfo()!=null||url.getFragment()!=null||url.getRawQuery()==null)throw new IllegalArgumentException();
             return v;
         }catch(Exception e){throw SimulationExamFailure.unavailable();}
