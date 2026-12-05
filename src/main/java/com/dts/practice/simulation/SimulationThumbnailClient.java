@@ -23,7 +23,7 @@ public class SimulationThumbnailClient {
             var url=URI.create(response.url());var now=Instant.now();
             if(!scenario.thumbnailMediaId().equals(response.mediaId()) || !scenario.scenarioId().equals(response.scenarioId())
                     || !bank.bankVersion().equals(response.bankVersion()) || response.expiredAt()==null
-                    || !response.expiredAt().toInstant().isAfter(now.plusSeconds(5)) || response.expiredAt().toInstant().isAfter(now.plusSeconds(310))
+                    || !response.expiredAt().toInstant().isAfter(now.plusSeconds(5)) || response.expiredAt().toInstant().isAfter(now.plusSeconds(420))
                     || !List.of("http","https").contains(url.getScheme()) || url.getHost()==null || url.getRawUserInfo()!=null || url.getFragment()!=null
                     || url.getRawQuery()==null) throw new IllegalArgumentException();
             return response;

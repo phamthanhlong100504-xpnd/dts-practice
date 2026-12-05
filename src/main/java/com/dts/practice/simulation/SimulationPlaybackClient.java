@@ -20,7 +20,7 @@ public class SimulationPlaybackClient {
         try {
             var u=URI.create(r.url());var now=Instant.now();
             if(!attempt.snapshot.videoMediaId().equals(r.mediaId()) || !attempt.bank.equals(r.bankVersion()) || r.expiredAt()==null
-                    || !r.expiredAt().toInstant().isAfter(now.plusSeconds(5)) || r.expiredAt().toInstant().isAfter(now.plusSeconds(310))
+                    || !r.expiredAt().toInstant().isAfter(now.plusSeconds(5)) || r.expiredAt().toInstant().isAfter(now.plusSeconds(420))
                     || !("http".equals(u.getScheme())||"https".equals(u.getScheme())) || u.getHost()==null || u.getUserInfo()!=null || u.getFragment()!=null || u.getQuery()==null) throw new IllegalArgumentException();
             return r;
         } catch(Exception e) {throw SimulationFailure.unavailable();}
