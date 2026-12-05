@@ -28,4 +28,14 @@ class AdminPresetAccessTest {
         }
         assertEquals("/api/v1/exams/admin",AdminPresetController.class.getAnnotation(RequestMapping.class).value()[0]);
     }
+
+    @Test void batchRequiresTheSamePublishCapabilityAsIndividualReplacement() throws Exception {
+        var start = PresetPublicationController.class.getMethod("startAffectedBatch",
+                com.dts.practice.security.JwtUserDetails.class);
+        var status = PresetPublicationController.class.getMethod("affectedBatch");
+        assertEquals("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:publish')",
+                start.getAnnotation(PreAuthorize.class).value());
+        assertEquals("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:read')",
+                status.getAnnotation(PreAuthorize.class).value());
+    }
 }
