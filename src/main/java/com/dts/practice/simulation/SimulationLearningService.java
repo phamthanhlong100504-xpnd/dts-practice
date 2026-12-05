@@ -108,6 +108,11 @@ public class SimulationLearningService {
                 throw conflict("SIMULATION_VIDEO_NOT_FINISHED","Video playback has not reached its end");
             r.lastMs=request.mediaTimeMs();r.lastObserved=now;r.status="COMPLETED";r.score=score(r.snapshot.scoringTimeline(),r.responseMs);r.completed=now;
             repo.cursorComplete(r,now);
+            if (learningProgressPublisher != null) {
+                learningProgressPublisher.recordFinalizedSimulation(r.id,r.user,r.license,r.bank,r.scoring,r.manifest,
+                        r.completed,false,List.of(new com.dts.practice.learning.SimulationLearningEventRecorder.Position(
+                                1,r.snapshot,r.score,r.responseMs)));
+            }
         });
     }
     @Transactional
