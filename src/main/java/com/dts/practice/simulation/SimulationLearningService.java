@@ -49,6 +49,7 @@ public class SimulationLearningService {
         var bank=banks.load(request.bankVersion());var scenario=SimulationBank.scenario(bank,request.scenarioId());var now=clock.now();
         var row=new Row();row.id=UUID.randomUUID();row.user=actor.userId();row.createEvent=request.eventId();row.bank=bank.bankVersion();row.scoring=bank.scoringVersion();row.manifest=bank.manifestSha256();
         row.snapshot=scenario;row.scenarioId=scenario.scenarioId();row.number=scenario.scenarioNumber();row.chapter=scenario.chapterId();row.license=license;row.duration=scenario.durationMs();
+        row.displayTitle=bank.displayTitle(scenario);row.displayChapterName=bank.chapterName(bank.chapters().get(row.chapter-1));
         int index=scenario.scenarioNumber();
         row.nextScenario=index<bank.scenarios().size() && bank.scenarios().get(index).chapterId()==row.chapter?bank.scenarios().get(index).scenarioId():null;
         row.status="CREATED";row.playbackId=UUID.randomUUID();row.created=now;row.updated=now;

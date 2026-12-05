@@ -49,7 +49,7 @@ public class SimulationLearningReads {
         for(String mode:List.of("ALL","UNPRACTICED","PRACTICED","BOOKMARKED"))counts.put(mode,(int)all.stream().filter(s->matches(mode,stat(stats,s.scenarioId()))).count());
         var filtered=all.stream().filter(s->matches(selected,stat(stats,s.scenarioId()))).toList();int start=Math.min(filtered.size(),page*size),end=Math.min(filtered.size(),start+size);
         var rows=filtered.subList(start,end);var urls=thumbnails.resolve(actor,bank,rows);
-        var items=rows.stream().map(s->item(s,stat(stats,s.scenarioId()),urls.get(s.scenarioId()))).toList();
+        var items=rows.stream().map(s->item(bank,s,stat(stats,s.scenarioId()),urls.get(s.scenarioId()))).toList();
         UUID startScenario=all.stream().filter(s->!stat(stats,s.scenarioId()).practiced()).findFirst().orElse(all.getFirst()).scenarioId();
         return new Page(new Scope(actor.userId(),code,bank.bankVersion()),summary,items,counts,page,size,(filtered.size()+size-1)/size,filtered.size(),startScenario,repo.cursor(actor.userId(),bank.bankVersion(),chapter));
     }
@@ -59,19 +59,19 @@ public class SimulationLearningReads {
         var list=bank.scenarios().stream().filter(s->s.chapterId()==scenario.chapterId()).toList();int index=list.indexOf(scenario);
         var latest=repo.latest(actor.userId(),bank.bankVersion(),id).map(r->SimulationLearningRules.view(r,clock.now())).orElse(null);
         Hint hint=repo.playing(actor.userId(),bank.bankVersion(),id)?null:new Hint(scenario.hazardSign(),scenario.recognitionTip());
-        return new Detail(new Scope(actor.userId(),code,bank.bankVersion()),item(scenario,stat(stats,id),urls.get(id)),hint,SimulationLearningRules.POLICY,latest,
+        return new Detail(new Scope(actor.userId(),code,bank.bankVersion()),item(bank,scenario,stat(stats,id),urls.get(id)),hint,SimulationLearningRules.POLICY,latest,
                 index>0?list.get(index-1).scenarioId():null,index+1<list.size()?list.get(index+1).scenarioId():null);
     }
-    private static Item item(SimulationBank.Scenario s,Stats stats,SimulationThumbnailClient.Thumbnail thumb) {
+    private static Item item(SimulationBank.Snapshot bank,SimulationBank.Scenario s,Stats stats,SimulationThumbnailClient.Thumbnail thumb) {
         if(thumb==null)throw SimulationFailure.unavailable();
-        return new Item(s.scenarioId(),s.scenarioNumber(),s.title(),s.chapterId(),s.durationMs(),thumb.url(),thumb.expiredAt(),stats.practiced(),stats.bestScore(),5,stats.bookmarked(),stats.completedAttemptCount());
+        return new Item(s.scenarioId(),s.scenarioNumber(),bank.displayTitle(s),s.chapterId(),s.durationMs(),thumb.url(),thumb.expiredAt(),stats.practiced(),stats.bestScore(),5,stats.bookmarked(),stats.completedAttemptCount());
     }
     private static Stats stat(Map<UUID,Stats> stats,UUID id) {return stats.getOrDefault(id,new Stats(0,null,false));}
     private static boolean matches(String filter,Stats s) {return switch(filter) {case "PRACTICED"->s.practiced();case "UNPRACTICED"->!s.practiced();case "BOOKMARKED"->s.bookmarked();default->true;};}
     private static Chapter chapter(SimulationBank.Snapshot bank,int id,Map<UUID,Stats> stats) {
         var c=bank.chapters().stream().filter(v->v.chapterId()==id).findFirst().orElseThrow(SimulationFailure::notFound);
         int done=(int)bank.scenarios().stream().filter(s->s.chapterId()==id&&stat(stats,s.scenarioId()).practiced()).count();
-        return new Chapter(id,id,c.name(),c.totalScenarios(),done,percent(done,c.totalScenarios()),done==0?"NOT_STARTED":done==c.totalScenarios()?"COMPLETED":"IN_PROGRESS");
+        return new Chapter(id,id,bank.chapterName(c),c.totalScenarios(),done,percent(done,c.totalScenarios()),done==0?"NOT_STARTED":done==c.totalScenarios()?"COMPLETED":"IN_PROGRESS");
     }
     private static double percent(int done,int total) {return Math.round(done*10000.0/total)/100.0;}
 }

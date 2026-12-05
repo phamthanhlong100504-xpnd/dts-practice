@@ -18,9 +18,47 @@ public final class SimulationBank {
                            String hazardSign,String recognitionTip,Timeline scoringTimeline,Asset video,Asset thumbnail) {}
     @JsonIgnoreProperties(ignoreUnknown=true)
     public record Snapshot(String bankVersion,String contentVersion,String assetVersion,String scoringVersion,String sourceSha256,
-                           String assetManifestSha256,String manifestSha256,List<Chapter> chapters,List<Scenario> scenarios) {}
+                           String assetManifestSha256,String manifestSha256,List<Chapter> chapters,List<Scenario> scenarios,
+                           DisplayNames displayNames) {
+        public Snapshot(String bankVersion, String contentVersion, String assetVersion, String scoringVersion,
+                        String sourceSha256, String assetManifestSha256, String manifestSha256,
+                        List<Chapter> chapters, List<Scenario> scenarios) {
+            this(bankVersion, contentVersion, assetVersion, scoringVersion, sourceSha256,
+                    assetManifestSha256, manifestSha256, chapters, scenarios, null);
+        }
+        public Snapshot {
+            if (displayNames == null) displayNames = new DisplayNames(null, null);
+        }
+        Snapshot withDisplayNames(DisplayNames names) {
+            return new Snapshot(bankVersion, contentVersion, assetVersion, scoringVersion, sourceSha256,
+                    assetManifestSha256, manifestSha256, chapters, scenarios, names);
+        }
+        String displayTitle(Scenario scenario) {
+            return displayNames.scenarios().getOrDefault(scenario.scenarioId(), scenario.title());
+        }
+        String chapterName(Chapter chapter) {
+            return displayNames.chapters().getOrDefault(chapter.chapterId(), chapter.name());
+        }
+        void appendDisplayNames(StringBuilder key) {
+            new TreeMap<>(displayNames.chapters()).forEach((id, name) ->
+                    key.append("|chapter:").append(id).append(':').append(name.length()).append(':').append(name));
+            new TreeMap<>(displayNames.scenarios()).forEach((id, name) ->
+                    key.append("|scenario:").append(id).append(':').append(name.length()).append(':').append(name));
+        }
+    }
     @JsonIgnoreProperties(ignoreUnknown=true)
-    public record Published(Snapshot snapshot,String status,boolean current,Instant publishedAt) {}
+    public record DisplayNames(Map<Integer, String> chapters, Map<UUID, String> scenarios) {
+        public DisplayNames {
+            chapters = chapters == null ? Map.of() : Map.copyOf(chapters);
+            scenarios = scenarios == null ? Map.of() : Map.copyOf(scenarios);
+        }
+    }
+    @JsonIgnoreProperties(ignoreUnknown=true)
+    public record Published(Snapshot snapshot,String status,boolean current,Instant publishedAt,DisplayNames displayNames) {
+        public Published(Snapshot snapshot, String status, boolean current, Instant publishedAt) {
+            this(snapshot, status, current, publishedAt, null);
+        }
+    }
 
     static void version(String value) {
         if(value==null || !value.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,95}") || Set.of("current","source","imports","resolve-media").contains(value))

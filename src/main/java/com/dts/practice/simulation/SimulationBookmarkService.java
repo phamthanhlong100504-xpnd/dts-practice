@@ -38,10 +38,12 @@ public class SimulationBookmarkService {
             log.warn("Failed to load bookmark overview for user {} on bank {}: {}",
                     actor.userId(), bank.bankVersion(), e.getMessage(), e);
             var emptyChapters = bank.chapters().stream()
-                    .map(c -> new BookmarkChapter(c.chapterId(), c.chapterId(), c.name(), 0))
+                    .map(c -> new BookmarkChapter(c.chapterId(), c.chapterId(), bank.chapterName(c), 0))
                     .toList();
-            String fallbackVersion = sha256(actor.userId() + "|" + bank.bankVersion()
-                    + "|" + bank.scoringVersion() + "|" + bank.manifestSha256());
+            var fallbackKey = new StringBuilder().append(actor.userId()).append('|').append(bank.bankVersion())
+                    .append('|').append(bank.scoringVersion()).append('|').append(bank.manifestSha256());
+            bank.appendDisplayNames(fallbackKey);
+            String fallbackVersion = sha256(fallbackKey.toString());
             return new BookmarkOverview(
                     new SimulationLearningReads.Scope(actor.userId(), code, bank.bankVersion()),
                     bank.scoringVersion(), 0, emptyChapters, fallbackVersion);
@@ -85,10 +87,11 @@ public class SimulationBookmarkService {
         var marks = repo.bookmarks(actor.userId(), bank.bankVersion());
         var selected = bank.scenarios().stream().filter(s -> marks.contains(s.scenarioId()))
                 .sorted(Comparator.comparingInt(SimulationBank.Scenario::scenarioNumber)).toList();
-        var chapters = bank.chapters().stream().map(c -> new BookmarkChapter(c.chapterId(), c.chapterId(), c.name(),
+        var chapters = bank.chapters().stream().map(c -> new BookmarkChapter(c.chapterId(), c.chapterId(), bank.chapterName(c),
                 (int) selected.stream().filter(s -> s.chapterId() == c.chapterId()).count())).toList();
         var hash = new StringBuilder().append(actor.userId()).append('|').append(bank.bankVersion())
                 .append('|').append(bank.scoringVersion()).append('|').append(bank.manifestSha256());
+        bank.appendDisplayNames(hash);
         for (var s : selected) {
             var stats = completed.get(s.scenarioId());
             hash.append('|').append(s.scenarioId()).append(':')
@@ -105,7 +108,7 @@ public class SimulationBookmarkService {
                 .findFirst().orElseThrow(SimulationFailure::notFound);
         var stats = state.completed().get(s.scenarioId());
         return new BookmarkItem(s.scenarioId(), s.scenarioNumber(), s.chapterId(), chapter.chapterNumber(),
-                chapter.chapterName(), s.title(), s.durationMs(), thumbnail.url(), thumbnail.expiredAt(),
+                chapter.chapterName(), state.bank().displayTitle(s), s.durationMs(), thumbnail.url(), thumbnail.expiredAt(),
                 stats != null && stats.completedAttemptCount() > 0, stats == null ? null : stats.bestScore(),
                 5, true, stats == null ? 0 : stats.completedAttemptCount());
     }

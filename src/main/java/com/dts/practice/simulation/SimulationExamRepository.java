@@ -34,7 +34,7 @@ public class SimulationExamRepository {
         } else jdbc.update("INSERT INTO simulation_exam_sessions(id,user_id,mode,license_class,bank_version,scoring_version,manifest_sha256,policy_version,passing_score,status,create_key,create_sha256,created_at,started_at,updated_at) VALUES(?,?,'RANDOM',?,?,?,?,?,?,'IN_PROGRESS',?,?,?,?,?)",
                 r.id,r.user,r.license,r.bank,r.scoring,r.manifest,r.policyVersion,r.passingScore,r.createKey,r.createHash,time(r.created),time(r.started),time(r.updated));
         for(Frame f:frames)jdbc.update("INSERT INTO simulation_exam_positions(session_id,position,scenario_id,chapter_name,duration_ms,scenario_snapshot,object_etag,playback_event_id,playback_state) VALUES(?,?,?,?,?,?::jsonb,?,?,'NOT_STARTED')",
-                r.id,f.position,f.scenarioId,f.chapterName,f.duration,encode(f.snapshot),f.etag,f.playbackId);
+                r.id,f.position,f.scenarioId,f.chapterName,f.duration,SimulationAttemptSnapshot.encode(json,f.snapshot,f.displayTitle,null),f.etag,f.playbackId);
     }
     void save(Row r){jdbc.update("UPDATE simulation_exam_sessions SET status=?,completed_count=?,current_position=?,updated_at=?,completed_at=?,cancelled_at=? WHERE id=? AND user_id=?",r.status,r.completedCount,r.currentPosition,time(r.updated),time(r.completed),time(r.cancelled),r.id,r.user);}
     void save(Frame f){
@@ -97,7 +97,14 @@ public class SimulationExamRepository {
         r.created=instant(s,"created_at");r.started=instant(s,"started_at");r.updated=instant(s,"updated_at");r.completed=instant(s,"completed_at");r.cancelled=instant(s,"cancelled_at");return r;
     }
     private Frame frame(ResultSet s,int index)throws SQLException {
-        var f=new Frame();f.session=s.getObject("session_id",UUID.class);f.position=s.getInt("position");f.scenarioId=s.getObject("scenario_id",UUID.class);f.chapterName=s.getString("chapter_name");f.duration=s.getInt("duration_ms");f.snapshot=decode(s.getString("scenario_snapshot"),SimulationBank.Scenario.class);f.etag=s.getString("object_etag");
+        var f=new Frame();f.session=s.getObject("session_id",UUID.class);f.position=s.getInt("position");f.scenarioId=s.getObject("scenario_id",UUID.class);f.chapterName=s.getString("chapter_name");f.duration=s.getInt("duration_ms");f.etag=s.getString("object_etag");
+        try {
+            var snapshot = json.readTree(s.getString("scenario_snapshot"));
+            f.snapshot = json.treeToValue(snapshot, SimulationBank.Scenario.class);
+            f.displayTitle = snapshot.path("displayTitle").asText(null);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new SQLException("Invalid stored simulation exam snapshot", e);
+        }
         for(int c=1;c<=s.getMetaData().getColumnCount();c++)if("segment_start_ms".equalsIgnoreCase(s.getMetaData().getColumnLabel(c))){f.segmentStart=s.getInt(c);f.checkpointColumn=true;break;}
         f.playbackId=s.getObject("playback_event_id",UUID.class);f.state=s.getString("playback_state");f.lastMs=s.getInt("last_media_time_ms");f.responseMs=(Integer)s.getObject("first_response_ms");f.responseEvent=s.getObject("first_response_event_id",UUID.class);f.score=(Integer)s.getObject("score");f.complete=s.getBoolean("is_completed");
         f.granted=instant(s,"granted_at");f.segmentStarted=instant(s,"segment_started_at");f.lastObserved=instant(s,"last_observed_at");f.completed=instant(s,"completed_at");return f;

@@ -80,6 +80,25 @@ class SimulationExamPostgresTest {
     @Test @DisplayName("C05-T02 new completed exams keep separate snapshots") void newExamDoesNotReuseCompletedSession() {
         var done=submit(ready(new Integer[10]));var old=rows("simulation_exam_positions",done.sessionId());var next=create();assertNotEquals(done.sessionId(),next.sessionId());assertEquals(old,rows("simulation_exam_positions",done.sessionId()));
     }
+    @Test void renamesApplyToNewExamsWithoutRewritingOlderPositions() {
+        var old = create();
+        var before = rows("simulation_exam_positions", old.sessionId());
+        var titles = new HashMap<UUID, String>();
+        bank.scenarios().forEach(s -> titles.put(s.scenarioId(), "Tên mới " + s.scenarioNumber()));
+        var chapters = new HashMap<Integer, String>();
+        bank.chapters().forEach(c -> chapters.put(c.chapterId(), "Chương mới " + c.chapterId()));
+        when(banks.current()).thenReturn(bank.withDisplayNames(new SimulationBank.DisplayNames(chapters, titles)));
+        when(access.require(anyBoolean())).thenReturn(new SimulationAccess.Actor(UUID.randomUUID(), "fixture-second"));
+        var fresh = create();
+        for (var frame : repo.frames(fresh.sessionId())) {
+            var canonical = SimulationBank.scenario(bank, frame.scenarioId);
+            assertEquals(canonical, frame.snapshot);
+            assertEquals(titles.get(frame.scenarioId), frame.displayTitle);
+            assertEquals(chapters.get(canonical.chapterId()), frame.chapterName);
+            assertEquals(canonical.durationMs(), frame.duration);
+        }
+        assertEquals(before, rows("simulation_exam_positions", old.sessionId()));
+    }
     @Test @DisplayName("C05-T03 same Idempotency-Key is stable and conflicting request is rejected") void idempotentCreate() {
         UUID key=UUID.randomUUID();var request=new Create("RANDOM","B",null);var first=call(()->service.create(key,request));assertEquals(first,call(()->service.create(key,request)));
         code("SIMULATION_EXAM_EVENT_CONFLICT",()->call(()->service.create(key,new Create("RANDOM","CE",null))));assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM simulation_exam_sessions WHERE user_id=?",Integer.class,user));

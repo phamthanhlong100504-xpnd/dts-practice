@@ -25,6 +25,6 @@ public class SimulationBankClient {
     public SimulationBank.Snapshot load(String version) {
         if(version!=null) SimulationBank.version(version);
         var bank=http.get(origin.resolve(PREFIX+(version==null?"current":version)),Map.of("X-DTS-Simulation-Source-Token",tokens.source()),SimulationBank.Published.class,version!=null);
-        return SimulationBank.validate(bank,version);
+        return SimulationBank.validate(bank,version).withDisplayNames(bank.displayNames());
     }
 }

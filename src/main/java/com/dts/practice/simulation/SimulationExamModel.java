@@ -57,7 +57,7 @@ public final class SimulationExamModel {
     }
     public static final class Frame {
         UUID session,scenarioId,playbackId,responseEvent;int position,duration,lastMs,segmentStart;boolean checkpointColumn;Integer responseMs,score;
-        String chapterName,etag,state;boolean complete;Instant granted,segmentStarted,lastObserved,completed;
+        String chapterName,displayTitle,etag,state;boolean complete;Instant granted,segmentStarted,lastObserved,completed;
         SimulationBank.Scenario snapshot;
     }
 }

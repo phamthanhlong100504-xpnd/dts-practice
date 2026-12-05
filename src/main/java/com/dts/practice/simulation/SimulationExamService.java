@@ -105,7 +105,8 @@ public class SimulationExamService {
             var eligible=media.eligibility(a,bank,batch);
             for(int i=0;i<batch.size();i++)if(eligible.get(i).ready()) {
                 var s=batch.get(i);if(!selected.add(s.scenarioId()))throw SimulationExamFailure.unavailable();var f=new Frame();
-                f.position=frames.size()+1;f.scenarioId=s.scenarioId();f.snapshot=s;f.chapterName=bank.chapters().get(s.chapterId()-1).name();f.duration=s.durationMs();f.etag=eligible.get(i).objectEtag();
+                f.position=frames.size()+1;f.scenarioId=s.scenarioId();f.snapshot=s;f.duration=s.durationMs();f.etag=eligible.get(i).objectEtag();
+                f.chapterName=bank.chapterName(bank.chapters().get(s.chapterId()-1));f.displayTitle=bank.displayTitle(s);
                 f.playbackId=UUID.randomUUID();f.state="NOT_STARTED";frames.add(f);
             }
         }
@@ -212,7 +213,7 @@ public class SimulationExamService {
     @Transactional(readOnly=true)
     public Review review(UUID session,String license) {
         var a=actor(false);var r=completed(a.userId(),session);var result=result(r,license);
-        return new Review(result,repo.frames(r.id).stream().map(f->new ReviewItem(f.position,f.scenarioId,f.snapshot.scenarioNumber(),f.snapshot.title(),f.chapterName,f.score,5,
+        return new Review(result,repo.frames(r.id).stream().map(f->new ReviewItem(f.position,f.scenarioId,f.snapshot.scenarioNumber(),f.displayTitle==null?f.snapshot.title():f.displayTitle,f.chapterName,f.score,5,
                 f.responseMs!=null,f.responseMs,f.duration,SimulationLearningRules.segments(f.snapshot.scoringTimeline()),f.snapshot.hazardSign(),f.snapshot.recognitionTip(),r.scoring,
                 "/api/v1/simulation-exams/sessions/"+r.id+"/review/"+f.position+"/playback")).toList());
     }
