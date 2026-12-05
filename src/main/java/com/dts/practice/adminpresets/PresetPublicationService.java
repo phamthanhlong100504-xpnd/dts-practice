@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -157,6 +158,8 @@ public class PresetPublicationService {
         );
 
         List<AffectedPresetSummary> result = new ArrayList<>();
+        Map<Integer, Optional<ReplacementInfo>> replacements = new HashMap<>();
+        Map<ReplacementEligibility, Boolean> eligibility = new HashMap<>();
         for (PresetRow preset : presets) {
             List<AffectedQuestionDetail> missing = jdbc.query(
                     "SELECT pq.question_order, q.id, q.source_question_id, q.question_text, q.chapter, q.replaced_by_question_id "
@@ -166,7 +169,12 @@ public class PresetPublicationService {
                             + "ORDER BY pq.question_order ASC",
                     (rs, idx) -> {
                         Integer direct = (Integer) rs.getObject("replaced_by_question_id");
-                        ReplacementInfo tip = direct == null ? null : resolveLatestActiveQuestion(direct);
+                        ReplacementInfo tip = direct == null ? null : replacements.computeIfAbsent(direct,
+                                questionId -> Optional.ofNullable(resolveLatestActiveQuestion(questionId))).orElse(null);
+                        if (tip != null && !eligibility.computeIfAbsent(new ReplacementEligibility(tip.questionId(), preset.licenseClass()),
+                                key -> eligibleReplacement(key.questionId(), key.licenseClass()))) {
+                            tip = null;
+                        }
                         return new AffectedQuestionDetail(
                                 rs.getInt("question_order"),
                                 rs.getInt("id"),
@@ -210,15 +218,37 @@ public class PresetPublicationService {
         if ("ARCHIVE_ONLY".equals(action)) {
             return archive(presetId, actor);
         }
+        if ("REPLACE_AND_PUBLISH".equals(action) && source.status() == PresetExamSetStatus.ARCHIVED) {
+            throw BusinessException.conflict("Phiên bản này đã lưu trữ. Hãy tải lại bộ đề hiện hành.");
+        }
+        return resolveAffectedQuestions(source, action, request, actor, false);
+    }
 
+    /** Recheck immediately after taking the same row lock as the individual action. */
+    @Transactional
+    public Optional<Receipt> replaceQueuedPreset(UUID presetId, UUID actor) {
+        var candidate = findLockedPreset(presetId);
+        if (candidate.isEmpty() || candidate.get().status() != PresetExamSetStatus.PUBLISHED
+                || !candidate.get().hasMissingQuestions()) {
+            return Optional.empty();
+        }
+        var request = new ResolvePresetRequest("REPLACE_AND_PUBLISH", Map.of(), true, false);
+        return Optional.ofNullable(resolveAffectedQuestions(candidate.get(), request.action(), request, actor, true));
+    }
+
+    private Receipt resolveAffectedQuestions(PresetRow source, String action, ResolvePresetRequest request,
+                                             UUID actor, boolean requireAffected) {
         List<Map<String, Object>> currentEntries = jdbc.queryForList(
                 "SELECT pq.question_order, q.id, q.is_active, q.replaced_by_question_id "
                         + "FROM preset_exam_set_questions pq JOIN questions q ON q.id = pq.question_id "
                         + "WHERE pq.preset_exam_set_id = ? ORDER BY pq.question_order ASC",
-                presetId
+                source.id()
         );
         if (currentEntries.isEmpty()) {
             throw BusinessException.conflict("Bộ đề không có câu hỏi nào.");
+        }
+        if (requireAffected && currentEntries.stream().allMatch(entry -> Boolean.TRUE.equals(entry.get("is_active")))) {
+            return null;
         }
 
         boolean useSuggested = !Boolean.FALSE.equals(request.useSuggestedReplacements());
@@ -374,14 +404,19 @@ public class PresetPublicationService {
     }
 
     private void verifyEligibleReplacement(int questionId, String licenseClass) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM questions WHERE id = ? AND bank_version <> 'legacy-v1' AND is_active = TRUE AND deleted_at IS NULL "
-                        + "AND jsonb_exists(applicable_licenses, ?)",
-                Integer.class, questionId, licenseClass
-        );
-        if (count == null || count == 0) {
+        if (!eligibleReplacement(questionId, licenseClass)) {
             throw BusinessException.conflict("Câu hỏi thay thế #" + questionId + " không hoạt động hoặc không thuộc hạng " + licenseClass);
         }
+    }
+
+    private boolean eligibleReplacement(int questionId, String licenseClass) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM questions WHERE id = ? AND bank_version <> 'legacy-v1' AND is_active = TRUE
+                        AND deleted_at IS NULL AND jsonb_exists(applicable_licenses, ?)
+                )
+                """, Boolean.class, questionId, licenseClass));
     }
 
     private ReplacementInfo resolveLatestActiveQuestion(Integer startId) {
@@ -433,20 +468,21 @@ public class PresetPublicationService {
     }
 
     private PresetRow lockPreset(UUID id) {
-        List<PresetRow> rows = jdbc.query(
+        return findLockedPreset(id).orElseThrow(() -> BusinessException.notFound("Preset exam set not found"));
+    }
+
+    private Optional<PresetRow> findLockedPreset(UUID id) {
+        return jdbc.query(
                 "SELECT id, logical_set_id, source_version_id, version_number, code, title, license_class, "
                         + "bank_version, total_questions, duration_minutes, display_order, status, is_active, has_missing_questions "
                         + "FROM preset_exam_sets WHERE id = ? FOR UPDATE",
                 PRESET_MAPPER,
                 id
-        );
-        if (rows.isEmpty()) {
-            throw BusinessException.notFound("Preset exam set not found");
-        }
-        return rows.getFirst();
+        ).stream().findFirst();
     }
 
     private record ReplacementInfo(int questionId, int sourceQuestionId, String questionText) {}
+    private record ReplacementEligibility(int questionId, String licenseClass) {}
 
     private record PresetRow(
             UUID id,

@@ -16,9 +16,11 @@ import java.util.UUID;
 @RequestMapping("/api/v1/exams/admin/presets")
 public class PresetPublicationController {
     private final PresetPublicationService service;
+    private final PresetBatchUpdateQueue batchQueue;
 
-    public PresetPublicationController(PresetPublicationService service) {
+    public PresetPublicationController(PresetPublicationService service, PresetBatchUpdateQueue batchQueue) {
         this.service = service;
+        this.batchQueue = batchQueue;
     }
 
     @PostMapping("/{id}/publish")
@@ -55,6 +57,20 @@ public class PresetPublicationController {
     @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:read')")
     public ResponseEntity<ApiResponse<List<PresetPublicationService.AffectedPresetSummary>>> affected() {
         return noStore(service.listAffectedPresets());
+    }
+
+    @GetMapping("/affected/batch")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:read')")
+    public ResponseEntity<ApiResponse<PresetBatchUpdateQueue.Snapshot>> affectedBatch() {
+        return noStore(batchQueue.current());
+    }
+
+    @PostMapping("/affected/batch")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:publish')")
+    public ResponseEntity<ApiResponse<PresetBatchUpdateQueue.Snapshot>> startAffectedBatch(
+            @AuthenticationPrincipal JwtUserDetails actor
+    ) {
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(batchQueue.start(actor.userId())));
     }
 
     @PostMapping("/{id}/resolve-version")
