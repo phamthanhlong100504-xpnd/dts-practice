@@ -8,6 +8,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
@@ -28,7 +30,14 @@ class SimulationPresetPostgresTest {
     final UUID user=UUID.randomUUID();final SimulationBank.Snapshot bank=SimulationFixtures.published().snapshot();final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     final AtomicReference<Instant> now=new AtomicReference<>(Instant.parse("2026-11-03T00:00:00Z"));
     List<SimulationPresets.Version> versions;SimulationExamRepository repo;SimulationExamService exams;SimulationPresetService presets;SimulationExamAccess access;SimulationBankClient banks;SimulationExamMediaClient media;SimulationExamRules rules;Map<String,String> protectedBefore;
-    @BeforeAll static void migrate(){var ds=new DriverManagerDataSource(pg.getJdbcUrl(),pg.getUsername(),pg.getPassword());jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));Flyway.configure().dataSource(ds).locations("classpath:db/migration").target("33").load().migrate();}
+    @BeforeAll static void migrate() {
+        var ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+        jdbc = new JdbcTemplate(ds);
+        tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
+        Flyway.configure().dataSource(ds).locations("classpath:db/migration").target("33").load().migrate();
+        new ResourceDatabasePopulator(new ClassPathResource(
+                "db/migration/V52__allow_managed_simulation_preset_sessions.sql")).execute(ds);
+    }
     static Map<String,String> protectedRows(){var map=new TreeMap<String,String>();for(String table:jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT LIKE 'simulation_exam_%' AND tablename<>'flyway_schema_history'",String.class)){assertTrue(table.matches("[a-z_]+"));map.put(table,jdbc.queryForObject("SELECT count(*)::text||':'||md5(coalesce(string_agg(to_jsonb(t)::text,E'\\n' ORDER BY to_jsonb(t)::text),'')) FROM "+table+" t",String.class));}return map;}
     @BeforeEach void setup(){
         versions=new ArrayList<>(SimulationPresetFixtures.catalogue(bank).items());repo=new SimulationExamRepository(jdbc,json);access=mock(SimulationExamAccess.class);banks=mock(SimulationBankClient.class);media=mock(SimulationExamMediaClient.class);rules=spy(new SimulationExamRules());
@@ -63,6 +72,25 @@ class SimulationPresetPostgresTest {
         String body=json.writeValueAsString(detail);for(String key:List.of("scenarioId","scenarioNumber","scoringTimeline","hazardSign","recognitionTip","videoMediaId","thumbnailMediaId","accessToken","ticket"))assertFalse(body.contains("\""+key+"\""),key);
     }
     @Test void exactTenFixedPositionsRemainOrderedAcrossReloadAndCreateRetry(){UUID key=UUID.randomUUID();var request=request(1);var s=call(()->exams.create(key,request));assertEquals("PRESET",s.mode());assertEquals(request.presetVersionId(),s.presetVersionId());assertEquals(s,call(()->exams.create(key,request)));assertEquals(s,call(()->exams.get(s.sessionId(),"B")));assertEquals(Arrays.stream(SimulationPresetFixtures.ORDERS[0]).boxed().toList(),repo.frames(s.sessionId()).stream().map(f->f.snapshot.scenarioNumber()).toList());verify(rules,never()).shuffled(any());assertEquals(1,count());}
+    @Test void sixteenthPublishedPresetWithCustomQuotaStartsAndPinsItsFrames() {
+        var selected = bank.scenarios().stream().filter(s -> s.chapterId() == 1).limit(10).toList();
+        var source = versions.getFirst();
+        var snapshot = new SimulationPresets.Snapshot("admin-simulation-presets-v1", source.snapshot().sourceSha256(),
+                16, "SIM-SET-16", "Quản trị viên tạo", 16, bank.bankVersion(), bank.manifestSha256(), bank.scoringVersion(),
+                10, 50, 35, selected, List.of(10, 0, 0, 0, 0, 0));
+        var managed = new SimulationPresets.Version(UUID.randomUUID(), UUID.randomUUID(), snapshot,
+                source.manifestSha256(), "PUBLISHED", true, source.publishedAt());
+        versions.add(managed);
+        var list = call(() -> presets.list("B"));
+        assertEquals(16, list.totalPublishedSets());
+        assertEquals(managed.presetSetId(), list.items().getLast().presetSetId());
+        assertTrue(call(() -> presets.detail(managed.presetSetId(), "B")).canStart());
+        var session = start(call(() -> exams.create(UUID.randomUUID(), request(16))));
+        versions.removeLast();
+        assertEquals(15, call(() -> presets.list("B")).totalPublishedSets());
+        assertEquals(managed.presetVersionId(), call(() -> exams.get(session.sessionId(), "B")).presetVersionId());
+        assertEquals(selected, repo.frames(session.sessionId()).stream().map(frame -> frame.snapshot).toList());
+    }
     @Test void sameCreateKeyWithDifferentPresetIsConflict(){UUID key=UUID.randomUUID();call(()->exams.create(key,request(1)));assertEquals("SIMULATION_EXAM_EVENT_CONFLICT",assertThrows(SimulationExamFailure.class,()->call(()->exams.create(key,request(2)))).code);assertEquals(1,count());}
     @Test void randomPresetAndAllLicenseClassesShareOneActiveSlot(){var random=call(()->exams.create(UUID.randomUUID(),new Create("RANDOM","CE",null)));var error=assertThrows(SimulationExamFailure.class,this::create);assertEquals(random.sessionId(),error.activeSessionId);assertFalse(call(()->presets.detail(versions.getFirst().presetSetId(),"B")).canStart());cancel(random);var s=create();assertEquals(s.sessionId(),assertThrows(SimulationExamFailure.class,()->call(()->exams.create(UUID.randomUUID(),new Create("RANDOM","CE",null)))).activeSessionId);}
     @Test void oneUnreadyFixedVideoRollsBackWithoutSubstitution(){doAnswer(x->{List<SimulationBank.Scenario> list=x.getArgument(2);return list.stream().map(s->new SimulationExamMediaClient.Eligible(s.videoMediaId(),s!=list.getFirst(),s.durationMs(),s.video().videoTrackDurationMs(),s==list.getFirst()?null:"fixtureetag",s==list.getFirst()?"NOT_READY":"READY")).toList();}).when(media).eligibility(any(),any(),any());assertEquals("SIMULATION_PRESET_MEDIA_UNAVAILABLE",assertThrows(SimulationExamFailure.class,this::create).code);assertEquals(0,count());verify(rules,never()).shuffled(any());}
