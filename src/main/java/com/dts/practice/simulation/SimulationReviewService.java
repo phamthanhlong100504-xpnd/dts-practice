@@ -66,9 +66,10 @@ public class SimulationReviewService {
         }).sorted(Comparator.<SimulationBank.Scenario>comparingInt(s -> completed.get(s.scenarioId()).bestScore())
                 .thenComparingInt(SimulationBank.Scenario::scenarioNumber)).toList();
         var chapters = bank.chapters().stream().map(c -> new ReviewChapter(c.chapterId(), c.chapterId(),
-                c.name(), (int) review.stream().filter(s -> s.chapterId() == c.chapterId()).count())).toList();
+                bank.chapterName(c), (int) review.stream().filter(s -> s.chapterId() == c.chapterId()).count())).toList();
         var hash = new StringBuilder().append(actor.userId()).append('|').append(bank.bankVersion())
                 .append('|').append(bank.scoringVersion()).append('|').append(bank.manifestSha256());
+        bank.appendDisplayNames(hash);
         for (var s : published) {
             var stats = completed.get(s.scenarioId());
             hash.append('|').append(s.scenarioId()).append(':')
@@ -86,7 +87,7 @@ public class SimulationReviewService {
                 .findFirst().orElseThrow(SimulationFailure::notFound);
         var stats = state.completed().get(scenario.scenarioId());
         return new ReviewItem(scenario.scenarioId(), scenario.scenarioNumber(), scenario.chapterId(),
-                chapter.chapterNumber(), chapter.chapterName(), scenario.title(), scenario.durationMs(),
+                chapter.chapterNumber(), chapter.chapterName(), state.bank().displayTitle(scenario), scenario.durationMs(),
                 thumbnail.url(), thumbnail.expiredAt(), stats.bestScore(), 5, true,
                 state.bookmarks().contains(scenario.scenarioId()), stats.completedAttemptCount());
     }

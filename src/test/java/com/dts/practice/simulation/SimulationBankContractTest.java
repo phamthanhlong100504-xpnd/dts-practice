@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SimulationBankContractTest {
@@ -19,6 +20,25 @@ class SimulationBankContractTest {
         var p=SimulationFixtures.published();var old=SimulationFixtures.copy(p,"PUBLISHED",false,p.snapshot());
         assertEquals(p.snapshot(),SimulationBank.validate(old,p.snapshot().bankVersion()));
         assertThrows(BusinessException.class,()->SimulationBank.validate(old,null));
+    }
+    @Test void displayNamesRoundTripWithoutChangingPinnedScenarioOrScoring() throws Exception {
+        var original = SimulationFixtures.published();
+        var scenario = original.snapshot().scenarios().getFirst();
+        var names = new SimulationBank.DisplayNames(Map.of(scenario.chapterId(), "Tên chương mới"),
+                Map.of(scenario.scenarioId(), "Tên tình huống mới"));
+        var response = new SimulationBank.Published(original.snapshot(), original.status(), original.current(),
+                original.publishedAt(), names);
+        var decoded = json.readValue(json.writeValueAsString(response), SimulationBank.Published.class);
+        var bank = SimulationBank.validate(decoded, null).withDisplayNames(decoded.displayNames());
+        assertEquals("Tên chương mới", bank.chapterName(bank.chapters().getFirst()));
+        assertEquals("Tên tình huống mới", bank.displayTitle(scenario));
+        assertEquals(original.snapshot().manifestSha256(), bank.manifestSha256());
+        assertEquals(scenario, SimulationBank.scenario(bank, scenario.scenarioId()));
+        var stored = SimulationAttemptSnapshot.encode(json, scenario, bank.displayTitle(scenario), "Tên chương mới");
+        assertEquals("Tên tình huống mới", json.readTree(stored).path("displayTitle").asText());
+        assertEquals("Tên chương mới", json.readTree(stored).path("displayChapterName").asText());
+        assertEquals(scenario, json.readValue(stored, SimulationBank.Scenario.class));
+        assertEquals(scenario.title(), original.snapshot().displayTitle(scenario));
     }
     @ParameterizedTest @ValueSource(strings={"draft","unpublished-time","missing-scenario","duplicate-scenario","duplicate-media","wrong-version","wrong-chapter-count","wrong-chapter-order","wrong-scenario-order","bad-duration","bad-timeline","past-track","bad-video-mime","bad-thumbnail","missing-hint","missing-hash"})
     void malformedOrUnpublishedSnapshotNeverReachesLearner(String kind) throws Exception {

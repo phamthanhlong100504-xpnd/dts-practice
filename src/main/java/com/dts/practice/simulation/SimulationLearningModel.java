@@ -25,7 +25,7 @@ public final class SimulationLearningModel {
     public record Stats(int completedAttemptCount,Integer bestScore,boolean bookmarked) {public boolean practiced() {return completedAttemptCount>0;}}
     public static final class Row {
         UUID id,user,createEvent,scenarioId,nextScenario,playbackId,responseEvent;
-        String bank,scoring,manifest,license,status,reason;
+        String bank,scoring,manifest,license,status,reason,displayTitle,displayChapterName;
         int number,chapter,duration,segmentStart,lastMs;
         Integer responseMs,score;
         Instant granted,started,segmentStarted,lastObserved,created,updated,completed;

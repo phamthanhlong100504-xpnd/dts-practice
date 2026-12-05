@@ -15,7 +15,8 @@ public class SimulationCatalogService {
     public Catalog catalog(String license) {
         var actor=access.read(false);String code=SimulationLicensePolicy.require(license);var bank=banks.current();
         return new Catalog(actor.userId(),code,bank.bankVersion(),bank.scoringVersion(),bank.manifestSha256(),true,120,
-                bank.chapters(),bank.scenarios().stream().map(s->new Scenario(s.scenarioId(),s.scenarioNumber(),s.chapterId(),s.title(),s.durationMs())).toList());
+                bank.chapters().stream().map(c -> new SimulationBank.Chapter(c.chapterId(), bank.chapterName(c), c.totalScenarios())).toList(),
+                bank.scenarios().stream().map(s->new Scenario(s.scenarioId(),s.scenarioNumber(),s.chapterId(),bank.displayTitle(s),s.durationMs())).toList());
     }
     public SimulationThumbnailClient.Thumbnail thumbnail(String license,String version,UUID scenarioId) {
         var actor=access.read(true);SimulationLicensePolicy.require(license);

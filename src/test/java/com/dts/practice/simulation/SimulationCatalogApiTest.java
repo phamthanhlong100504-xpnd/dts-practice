@@ -75,6 +75,18 @@ class SimulationCatalogApiTest {
         mvc.perform(get("/api/v1/simulations/catalog").param("licenseClass",license).header("Authorization",auth(SimulationFixtures.USER,"simulations:read")))
                 .andExpect(status().isForbidden());verifyNoInteractions(banks,thumbnails);
     }
+    @Test void learnerCatalogueUsesDisplayNamesAndOriginalDuration() throws Exception {
+        var scenario = bank.scenarios().getFirst();
+        when(banks.current()).thenReturn(bank.withDisplayNames(new SimulationBank.DisplayNames(
+                Map.of(scenario.chapterId(), "Chương mới"), Map.of(scenario.scenarioId(), "Tình huống mới"))));
+        mvc.perform(get("/api/v1/simulations/catalog?licenseClass=B")
+                        .header("Authorization",auth(SimulationFixtures.USER,"simulations:read")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("data.chapters[0].name").value("Chương mới"))
+                .andExpect(jsonPath("data.scenarios[0].title").value("Tình huống mới"))
+                .andExpect(jsonPath("data.scenarios[0].durationMs").value(scenario.durationMs()))
+                .andExpect(jsonPath("data.bankVersion").value(bank.bankVersion()));
+    }
     @Test void missingLicenseAndMalformedUuidAreBadRequests() throws Exception {
         mvc.perform(get("/api/v1/simulations/catalog").header("Authorization",auth(SimulationFixtures.USER,"simulations:read")))
                 .andExpect(status().isBadRequest());

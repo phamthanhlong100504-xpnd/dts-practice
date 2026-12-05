@@ -40,7 +40,8 @@ public class SimulationLearningRepository {
             INSERT INTO simulation_attempts(id,user_id,create_event_id,bank_version,scoring_version,manifest_sha256,
                 scenario_id,scenario_number,chapter_id,license_class,duration_ms,scenario_snapshot,next_scenario_id,status,playback_event_id,created_at,updated_at)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?,'CREATED',?,?,?)
-            """,r.id,r.user,r.createEvent,r.bank,r.scoring,r.manifest,r.scenarioId,r.number,r.chapter,r.license,r.duration,encode(r.snapshot),r.nextScenario,r.playbackId,time(r.created),time(r.updated));
+            """,r.id,r.user,r.createEvent,r.bank,r.scoring,r.manifest,r.scenarioId,r.number,r.chapter,r.license,r.duration,
+                SimulationAttemptSnapshot.encode(json,r.snapshot,r.displayTitle,r.displayChapterName),r.nextScenario,r.playbackId,time(r.created),time(r.updated));
     }
     void save(Row r) {
         jdbc.update("""
