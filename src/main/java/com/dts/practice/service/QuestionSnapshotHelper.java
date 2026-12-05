@@ -38,6 +38,13 @@ public final class QuestionSnapshotHelper {
         payload.put("imageUrl", question.getImageUrl());
         payload.put("mediaFileId", question.getMediaFileId());
         payload.put("bankVersion", question.getBankVersion());
+        // Pin learning identity alongside the original exam question.
+        Map<String, Object> identity = new LinkedHashMap<>();
+        identity.put("contentBuilderQuestionId", question.getContentBuilderQuestionId());
+        identity.put("questionVersion", question.getQuestionVersion());
+        identity.put("applicableLicenses", question.getApplicableLicenses());
+        identity.put("criticalLicenses", question.getCriticalLicenses());
+        payload.put("learningIdentity", identity);
         try {
             return om.writeValueAsString(payload);
         } catch (JsonProcessingException ex) {

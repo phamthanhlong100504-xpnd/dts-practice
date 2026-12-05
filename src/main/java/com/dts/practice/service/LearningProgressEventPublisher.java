@@ -5,9 +5,11 @@ import com.dts.practice.entity.Exam;
 import com.dts.practice.entity.ExamAnswer;
 import com.dts.practice.entity.Question;
 import com.dts.practice.repository.QuestionRepository;
+import com.dts.practice.learning.TheoryExamLearningEventRecorder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,8 @@ public class LearningProgressEventPublisher {
     private final ObjectMapper objectMapper;
     private final String topic;
     private final boolean enabled;
+    private TheoryExamLearningEventRecorder learningEventRecorder;
+    private com.dts.practice.learning.SimulationLearningEventRecorder simulationRecorder;
 
     public LearningProgressEventPublisher(
             @Qualifier("practiceResultKafkaTemplate") KafkaTemplate<String, String> kafkaTemplate,
@@ -41,10 +45,31 @@ public class LearningProgressEventPublisher {
         this.enabled = enabled;
     }
 
+    @Autowired(required = false)
+    void setLearningEventRecorder(TheoryExamLearningEventRecorder recorder) {
+        this.learningEventRecorder = recorder;
+    }
+
+    @Autowired(required = false)
+    void setSimulationLearningEventRecorder(com.dts.practice.learning.SimulationLearningEventRecorder recorder) {
+        this.simulationRecorder = recorder;
+    }
+
+    public void recordFinalizedSimulation(UUID sessionId, UUID userId, String license, String bank,
+            String scoring, String manifest, Instant completed, boolean exam,
+            List<com.dts.practice.learning.SimulationLearningEventRecorder.Position> positions) {
+        if (simulationRecorder != null) {
+            simulationRecorder.record(sessionId,userId,license,bank,scoring,manifest,completed,exam,positions);
+        }
+    }
+
     /**
      * 1. Lý thuyết (Theory Exam Attempt Submitted)
      */
     public void publishTheoryExamAttempt(Exam exam, List<ExamAnswer> answers) {
+        if (learningEventRecorder != null) {
+            learningEventRecorder.record(exam, answers);
+        }
         if (!enabled || exam == null || exam.getUserId() == null) {
             return;
         }

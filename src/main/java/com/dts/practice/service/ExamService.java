@@ -8,6 +8,7 @@ import com.dts.practice.entity.ExamAnswer;
 import com.dts.practice.entity.Question;
 import com.dts.practice.enums.ExamStatus;
 import com.dts.practice.exception.BusinessException;
+import com.dts.practice.learning.TheoryExamLearningEventRecorder;
 import com.dts.practice.mapper.ExamMapper;
 import com.dts.practice.mapper.QuestionMapper;
 import com.dts.practice.repository.ExamAnswerRepository;
@@ -59,6 +60,13 @@ public class ExamService {
     private final ExamProgressReceiptService examProgressReceiptService;
     private final PracticeResultEventPublisher practiceResultEventPublisher;
     private final LearningProgressEventPublisher learningProgressEventPublisher;
+    private TheoryExamLearningEventRecorder adaptiveLearningRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAdaptiveLearningRecorder(TheoryExamLearningEventRecorder recorder) {
+        adaptiveLearningRecorder = recorder;
+    }
+
     // ==================== START EXAM ====================
 
     public ExamSessionResponse startExam(
@@ -543,7 +551,7 @@ public class ExamService {
         answer.setAnsweredAt(answeredAt);
         examAnswerRepository.save(answer);
 
-        if ("PRACTICE".equals(exam.getMode())) {
+        if ("PRACTICE".equals(exam.getMode()) || adaptive(exam)) {
             return new SubmitAnswerResponse(
                     "answered",
                     answer.getIsCorrect(),
@@ -581,6 +589,10 @@ public class ExamService {
 
                 ExamResultResponse result =
                         buildResultResponse(exam, previous);
+                if (adaptive(exam)) {
+                    recordAdaptive(exam,previous);
+                    return result;
+                }
 
                 examProgressReceiptService.record(
                         exam,
@@ -643,6 +655,10 @@ public class ExamService {
 
         ExamResultResponse result =
                 buildResultResponse(exam, answers);
+        if (adaptive(exam)) {
+            recordAdaptive(exam,answers);
+            return result;
+        }
 
         examProgressReceiptService.record(
                 exam,
@@ -965,6 +981,10 @@ public class ExamService {
         exam.setCompletedAt(exam.getExpiresAt());
 
         examRepository.save(exam);
+        if (adaptive(exam)) {
+            recordAdaptive(exam,answers);
+            return;
+        }
         syncWrongQuestionProgress(exam, answers);
         boolean passed = passedForProgress(exam, answers);
         examProgressReceiptService.record(
@@ -980,6 +1000,17 @@ public class ExamService {
                 exam,
                 answers
         );
+    }
+
+    private static boolean adaptive(Exam exam) {
+        return "ADAPTIVE".equals(exam.getMode());
+    }
+
+    private void recordAdaptive(Exam exam,List<ExamAnswer> answers) {
+        if (adaptiveLearningRecorder == null) {
+            throw new IllegalStateException("Adaptive Theory result recorder unavailable");
+        }
+        adaptiveLearningRecorder.record(exam,answers);
     }
 
     private boolean passedForProgress(
@@ -1191,8 +1222,7 @@ public class ExamService {
             );
         }
 
-        boolean passed =
-                passed(exam, answers, byId);
+        Boolean passed = adaptive(exam) ? null : passed(exam, answers, byId);
 
         return new ExamResultResponse(
                 exam.getId(),

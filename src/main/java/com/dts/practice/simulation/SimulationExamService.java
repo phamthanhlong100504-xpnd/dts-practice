@@ -177,6 +177,12 @@ public class SimulationExamService {
         var result=new Result(new Scope(r.user,r.license,r.bank),r.id,r.mode,"COMPLETED",r.bank,r.scoring,policy(r),10,10,total,50,r.passingScore,passed,passed?"PASSED":"FAILED",r.started,r.completed,
                 frames.stream().map(f->new ResultItem(f.position,f.score,5)).toList(),r.preset);
         repo.result(r,result);repo.save(r);
+        if (learningProgressPublisher != null) {
+            learningProgressPublisher.recordFinalizedSimulation(r.id,r.user,r.license,r.bank,r.scoring,r.manifest,
+                    r.completed,true,frames.stream().map(f ->
+                            new com.dts.practice.learning.SimulationLearningEventRecorder.Position(
+                                    f.position,f.snapshot,f.score,f.responseMs)).toList());
+        }
         if(learningProgressPublisher!=null) {
             String sessionPrefix = r.id.toString().substring(0, 8);
             var items = frames.stream().map(f -> {

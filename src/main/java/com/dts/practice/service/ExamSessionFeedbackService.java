@@ -32,7 +32,7 @@ public class ExamSessionFeedbackService {
         ExamSessionResponse session =
                 examService.getExamSession(examId, userId);
 
-        if (!"PRACTICE".equals(session.mode())) {
+        if (!"PRACTICE".equals(session.mode()) && !"ADAPTIVE".equals(session.mode())) {
             return session;
         }
 

@@ -89,6 +89,9 @@ public class Exam {
     @Column(name = "mode", length = 10)
     private String mode;
 
+    @Column(name = "adaptive_learning_timezone", length = 64)
+    private String adaptiveLearningTimezone;
+
     @Column(name = "history_target_id")
     private UUID historyTargetId;
 
