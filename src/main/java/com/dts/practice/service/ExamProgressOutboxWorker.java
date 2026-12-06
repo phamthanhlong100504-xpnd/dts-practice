@@ -18,7 +18,8 @@ import java.util.UUID;
 @Slf4j
 @ConditionalOnProperty(
         name = "exam.progress-outbox.enabled",
-        havingValue = "true"
+        havingValue = "true",
+        matchIfMissing = false
 )
 public class ExamProgressOutboxWorker {
 
