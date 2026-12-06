@@ -12,7 +12,10 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/v1/progress/simulations/learning-overview")
+@RequestMapping({
+        "/api/v1/progress/simulations/learning-overview",
+        "/v1/progress/simulations/learning-overview"
+})
 public class SimulationLearningProgressController {
 
     private final SimulationLearningProgressService service;
