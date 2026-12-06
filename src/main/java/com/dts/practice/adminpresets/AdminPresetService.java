@@ -145,13 +145,7 @@ public class AdminPresetService {
         int display = input.displayOrder() == null ? 1 : positive(input.displayOrder(), "displayOrder");
 
         String activeBank = CurrentQuestionBank.currentVersion();
-        Long activeCount = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM preset_exam_sets WHERE code = ? AND license_class = ? AND bank_version = ? AND status IN ('DRAFT', 'PUBLISHED')",
-                Long.class, code, license, activeBank
-        );
-        if (activeCount != null && activeCount > 0L) {
-            throw BusinessException.conflict("Mã bộ đề đã tồn tại trong danh sách đang hoạt động hoặc bản nháp.");
-        }
+        assertUniqueCodeAndTitle(license, activeBank, code, title, null);
 
         ExamMatrix.Rule rule = ExamMatrix.forClass(license);
         int duration = input.durationMinutes() != null && input.durationMinutes() >= 1 && input.durationMinutes() <= 300
@@ -244,6 +238,7 @@ public class AdminPresetService {
         int duration = patch.durationMinutes() != null && patch.durationMinutes() >= 1 && patch.durationMinutes() <= 300
                 ? patch.durationMinutes()
                 : old.durationMinutes();
+        assertUniqueCodeAndTitle(old.licenseClass(), old.bankVersion(), code, title, old.logicalSetId());
 
         jdbc.update(
                 "UPDATE preset_exam_sets SET code = ?, title = ?, display_order = ?, duration_minutes = ?, updated_at = NOW() "
@@ -251,6 +246,52 @@ public class AdminPresetService {
                 code, title, order, duration, id
         );
         return detail(id);
+    }
+
+    @Transactional
+    public void deleteDraft(UUID id) {
+        Summary draft = lockDraft(id);
+        if (draft.active()) {
+            throw BusinessException.conflict("Không thể xóa bộ đề đang kích hoạt.");
+        }
+        Long examCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM exams WHERE preset_exam_set_id = ?",
+                Long.class, id
+        );
+        if (examCount != null && examCount > 0L) {
+            throw BusinessException.conflict("Không thể xóa bản nháp đã phát sinh lượt thi.");
+        }
+        jdbc.update("DELETE FROM preset_exam_set_questions WHERE preset_exam_set_id = ?", id);
+        jdbc.update("DELETE FROM preset_exam_sets WHERE id = ? AND status = 'DRAFT'", id);
+    }
+
+    private void assertUniqueCodeAndTitle(
+            String licenseClass,
+            String bankVersion,
+            String code,
+            String title,
+            UUID excludeLogicalSetId
+    ) {
+        Long duplicateCode = excludeLogicalSetId == null
+                ? jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM preset_exam_sets WHERE code = ? AND license_class = ? AND bank_version = ? AND status IN ('DRAFT', 'PUBLISHED')",
+                        Long.class, code, licenseClass, bankVersion)
+                : jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM preset_exam_sets WHERE code = ? AND license_class = ? AND bank_version = ? AND status IN ('DRAFT', 'PUBLISHED') AND logical_set_id <> ?",
+                        Long.class, code, licenseClass, bankVersion, excludeLogicalSetId);
+        if (duplicateCode != null && duplicateCode > 0L) {
+            throw BusinessException.conflict("Mã bộ đề đã tồn tại trong danh sách đang hoạt động hoặc bản nháp.");
+        }
+        Long duplicateTitle = excludeLogicalSetId == null
+                ? jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM preset_exam_sets WHERE license_class = ? AND bank_version = ? AND status IN ('DRAFT', 'PUBLISHED') AND lower(btrim(title)) = lower(btrim(?))",
+                        Long.class, licenseClass, bankVersion, title)
+                : jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM preset_exam_sets WHERE license_class = ? AND bank_version = ? AND status IN ('DRAFT', 'PUBLISHED') AND logical_set_id <> ? AND lower(btrim(title)) = lower(btrim(?))",
+                        Long.class, licenseClass, bankVersion, excludeLogicalSetId, title);
+        if (duplicateTitle != null && duplicateTitle > 0L) {
+            throw BusinessException.conflict("Tên bộ đề đã tồn tại trong hạng " + licenseClass + ". Vui lòng chọn tên khác.");
+        }
     }
 
     @Transactional
