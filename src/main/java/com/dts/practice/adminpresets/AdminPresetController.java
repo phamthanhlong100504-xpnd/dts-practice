@@ -70,6 +70,13 @@ public class AdminPresetController {
         return noStore(service.edit(id, request, user.userId()));
     }
 
+    @DeleteMapping("/presets/{id}")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:update')")
+    public ResponseEntity<ApiResponse<Void>> deleteDraft(@PathVariable UUID id) {
+        service.deleteDraft(id);
+        return noStore(null);
+    }
+
     @PatchMapping("/presets/{id}/duration")
     @PreAuthorize("hasRole('ADMIN') and hasAuthority('PERM_practice-exam-sets:update')")
     public ResponseEntity<ApiResponse<Detail>> updateDuration(
