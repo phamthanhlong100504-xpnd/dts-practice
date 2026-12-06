@@ -29,20 +29,29 @@ public class LearningBankCatalogService {
         List<LearningBankCatalogResponse.Chapter> chapters =
                 jdbcTemplate.query("""
                         SELECT q.chapter AS chapter_id,
-                               metadata.chapter_name,
+                               COALESCE(
+                                   MAX(NULLIF(BTRIM(q.chapter_title), '')),
+                                   CASE q.chapter
+                                       WHEN 1 THEN 'Quy định chung và quy tắc giao thông đường bộ'
+                                       WHEN 2 THEN 'Văn hóa giao thông, đạo đức người lái xe, kỹ năng PCCC và cứu hộ, cứu nạn'
+                                       WHEN 3 THEN 'Kỹ thuật lái xe'
+                                       WHEN 4 THEN 'Cấu tạo và sửa chữa'
+                                       WHEN 5 THEN 'Báo hiệu đường bộ'
+                                       WHEN 6 THEN 'Giải thế sa hình và kỹ năng xử lý tình huống giao thông'
+                                       ELSE 'Chương ' || q.chapter
+                                   END
+                               ) AS chapter_name,
                                COUNT(*)::integer AS total_questions,
                                COUNT(*) FILTER (
                                    WHERE q.is_critical
                                      AND jsonb_exists(q.critical_licenses, ?)
                                )::integer AS critical_questions
                         FROM questions q
-                        LEFT JOIN question_bank_chapters metadata
-                          ON metadata.bank_version = q.bank_version
-                         AND metadata.chapter_id = q.chapter
                         WHERE q.bank_version = ?
                           AND q.is_active = TRUE
+                          AND q.chapter > 0
                           AND jsonb_exists(q.applicable_licenses, ?)
-                        GROUP BY q.chapter, metadata.chapter_name
+                        GROUP BY q.chapter
                         ORDER BY q.chapter
                         """,
                         (rs, row) -> new LearningBankCatalogResponse.Chapter(
