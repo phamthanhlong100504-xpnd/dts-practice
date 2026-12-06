@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 @Service
 @Slf4j
-@ConditionalOnProperty(name="exam.result-outbox.enabled",havingValue="true",matchIfMissing=true)
+@ConditionalOnProperty(name="exam.result-outbox.enabled",havingValue="true",matchIfMissing=false)
 public class PracticeResultOutboxWorker {
     private final JdbcTemplate jdbc;
     private final KafkaTemplate<String,String> kafka;
