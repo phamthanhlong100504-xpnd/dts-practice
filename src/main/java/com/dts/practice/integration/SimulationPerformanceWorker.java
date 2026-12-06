@@ -21,7 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Separate ordered simulation topic; no changes to theory producers or video services. */
 @Service
-@ConditionalOnProperty(name="simulation.performance.enabled",havingValue="true",matchIfMissing=true)
+@ConditionalOnProperty(name="simulation.performance.enabled",havingValue="true",matchIfMissing=false)
 public class SimulationPerformanceWorker {
     private final JdbcTemplate jdbc;
     private final KafkaTemplate<String,String> kafka;

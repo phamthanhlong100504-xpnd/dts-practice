@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Slf4j
-@ConditionalOnProperty(name="exam.exp-outbox.enabled",havingValue="true",matchIfMissing=true)
+@ConditionalOnProperty(name="exam.exp-outbox.enabled",havingValue="true",matchIfMissing=false)
 public class PracticeExpOutboxWorker {
     private final JdbcTemplate jdbc;
     private final KafkaTemplate<String,String> kafka;

@@ -11,7 +11,7 @@ import java.util.UUID;
 
 @Service
 @Slf4j
-@ConditionalOnProperty(name="exam.result-backfill.enabled",havingValue="true",matchIfMissing=true)
+@ConditionalOnProperty(name="exam.result-backfill.enabled",havingValue="true",matchIfMissing=false)
 public class PracticeResultBackfillWorker {
     private final JdbcTemplate jdbc;
     private final ExamService exams;
