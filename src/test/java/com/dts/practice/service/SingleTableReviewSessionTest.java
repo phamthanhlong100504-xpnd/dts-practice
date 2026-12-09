@@ -1,8 +1,10 @@
 package com.dts.practice.service;
 
+import com.dts.practice.client.CriticalOverviewSyncDto;
 import com.dts.practice.client.ProgressSyncClient;
 import com.dts.practice.dto.request.SubmitCriticalAnswerRequest;
 import com.dts.practice.dto.response.CriticalAnswerResponse;
+import com.dts.practice.dto.response.CriticalSessionResponse;
 import com.dts.practice.dto.response.WrongReviewAnswerResponse;
 import com.dts.practice.dto.response.WrongReviewSessionResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,6 +15,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 
 import java.sql.Timestamp;
@@ -24,8 +27,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -263,5 +268,216 @@ class SingleTableReviewSessionTest {
                 "B",
                 true
         );
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void criticalSubmitWrongAnswerStillMarksLearnedAndFlagsNeedsReview() {
+        UUID sessionId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T15:42:00Z");
+
+        when(jdbcTemplate.query(
+                contains("FROM critical_question_sessions"),
+                any(RowMapper.class),
+                eq(sessionId),
+                eq(userId)
+        )).thenAnswer(inv -> {
+            RowMapper<?> mapper = inv.getArgument(1);
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getString("license_class")).thenReturn("A1");
+            when(rs.getString("bank_version")).thenReturn(CurrentQuestionBank.currentVersion());
+            when(rs.getString("status")).thenReturn("IN_PROGRESS");
+            when(rs.getString("initial_learned_ids_json")).thenReturn("[]");
+            when(rs.getString("answers_json")).thenReturn("{}");
+            return List.of(mapper.mapRow(rs, 0));
+        });
+
+        when(jdbcTemplate.query(
+                contains("FROM questions q"),
+                any(RowMapper.class),
+                eq("A"),
+                eq(501),
+                eq(CurrentQuestionBank.currentVersion()),
+                eq("A1"),
+                eq("A1")
+        )).thenAnswer(inv -> {
+            RowMapper<?> mapper = inv.getArgument(1);
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getInt("chapter")).thenReturn(3);
+            when(rs.getString("correct_answer")).thenReturn("B");
+            when(rs.getString("explanation")).thenReturn("Giai thich");
+            when(rs.getBoolean("valid_option")).thenReturn(true);
+            return List.of(mapper.mapRow(rs, 0));
+        });
+
+        when(jdbcTemplate.queryForObject("SELECT clock_timestamp()", Timestamp.class))
+                .thenReturn(Timestamp.from(now));
+
+        when(jdbcTemplate.queryForList(
+                anyString(),
+                eq(Integer.class),
+                eq(CurrentQuestionBank.currentVersion()),
+                eq("A1")
+        )).thenReturn(List.of(501, 502));
+
+        CriticalAnswerResponse response = criticalAnswerService.submitAnswer(
+                userId,
+                new SubmitCriticalAnswerRequest("A1", sessionId, 501, "a")
+        );
+
+        assertThat(response.isCorrect()).isFalse();
+        verify(progressSyncClient).syncQuestionProgress(
+                userId,
+                "A1",
+                CurrentQuestionBank.currentVersion(),
+                501,
+                3,
+                true,
+                "CRITICAL",
+                true,
+                Boolean.TRUE,
+                now,
+                "A",
+                false
+        );
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void criticalStartReviewSupersedesStaleContinueSessionAndOpensFullSet() {
+        UUID oldSessionId = UUID.randomUUID();
+        UUID newSessionId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T15:45:00Z");
+
+        CriticalSessionService sessionService = new CriticalSessionService(
+                jdbcTemplate, objectMapper, progressSyncClient
+        );
+
+        lenient().doNothing().when(jdbcTemplate).query(
+                contains("pg_advisory_xact_lock"),
+                any(RowCallbackHandler.class),
+                anyString()
+        );
+
+        lenient().when(jdbcTemplate.query(
+                contains("SELECT id, mode"),
+                any(RowMapper.class),
+                eq(userId),
+                eq("A1"),
+                eq(CurrentQuestionBank.currentVersion())
+        )).thenAnswer(inv -> {
+            RowMapper<?> mapper = inv.getArgument(1);
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getObject("id", UUID.class)).thenReturn(oldSessionId);
+            when(rs.getString("mode")).thenReturn("CONTINUE");
+            return List.of(mapper.mapRow(rs, 0));
+        });
+
+        when(progressSyncClient.getCriticalOverview(userId, "A1")).thenReturn(
+                new CriticalOverviewSyncDto(
+                        "A1", 2, 2,
+                        List.of(
+                                new CriticalOverviewSyncDto.CriticalItemSyncDto(501, 1, true, "A", false, "2026-12-09T15:40:00+07:00"),
+                                new CriticalOverviewSyncDto.CriticalItemSyncDto(502, 2, true, "B", true, "2026-12-09T15:41:00Z")
+                        )
+                )
+        );
+
+        lenient().when(jdbcTemplate.query(
+                argThat((String s) -> s != null && s.contains("SELECT q.id") && !s.contains("AS question_id")),
+                any(RowMapper.class),
+                eq(CurrentQuestionBank.currentVersion()),
+                eq("A1")
+        )).thenAnswer(inv -> {
+            RowMapper<?> mapper = inv.getArgument(1);
+            var rs1 = mock(java.sql.ResultSet.class);
+            when(rs1.getInt("id")).thenReturn(501);
+            var rs2 = mock(java.sql.ResultSet.class);
+            when(rs2.getInt("id")).thenReturn(502);
+            return List.of(mapper.mapRow(rs1, 0), mapper.mapRow(rs2, 1));
+        });
+
+        when(jdbcTemplate.update(
+                contains("SET status = 'SUPERSEDED'"),
+                eq(oldSessionId),
+                eq(userId)
+        )).thenReturn(1);
+
+        when(jdbcTemplate.queryForObject(
+                contains("INSERT INTO critical_question_sessions"),
+                any(RowMapper.class),
+                eq(userId),
+                eq("A1"),
+                eq(CurrentQuestionBank.currentVersion()),
+                eq("REVIEW"),
+                eq(501),
+                eq(2),
+                eq("[]"),
+                eq("{}")
+        )).thenReturn(newSessionId);
+
+        lenient().when(jdbcTemplate.query(
+                contains("WHERE id = ? AND user_id = ?"),
+                any(RowMapper.class),
+                eq(newSessionId),
+                eq(userId)
+        )).thenAnswer(inv -> {
+            RowMapper<?> mapper = inv.getArgument(1);
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getObject("id", UUID.class)).thenReturn(newSessionId);
+            when(rs.getString("license_class")).thenReturn("A1");
+            when(rs.getString("bank_version")).thenReturn(CurrentQuestionBank.currentVersion());
+            when(rs.getString("mode")).thenReturn("REVIEW");
+            when(rs.getString("status")).thenReturn("IN_PROGRESS");
+            when(rs.getInt("total_questions")).thenReturn(2);
+            when(rs.getObject("current_question_id", Integer.class)).thenReturn(501);
+            when(rs.getString("initial_learned_ids_json")).thenReturn("[]");
+            when(rs.getString("answers_json")).thenReturn("{}");
+            when(rs.getTimestamp("started_at")).thenReturn(Timestamp.from(now));
+            when(rs.getTimestamp("completed_at")).thenReturn(null);
+            return List.of(mapper.mapRow(rs, 0));
+        });
+
+        when(progressSyncClient.getBookmarks(userId, "A1")).thenReturn(java.util.Set.of());
+
+        lenient().when(jdbcTemplate.query(
+                contains("SELECT q.id AS question_id"),
+                any(RowMapper.class),
+                eq(CurrentQuestionBank.currentVersion()),
+                eq("A1")
+        )).thenAnswer(inv -> {
+            RowMapper<?> mapper = inv.getArgument(1);
+            var rs1 = mock(java.sql.ResultSet.class);
+            when(rs1.getInt("question_id")).thenReturn(501);
+            when(rs1.getInt("chapter")).thenReturn(1);
+            when(rs1.getString("question_text")).thenReturn("Q1");
+            when(rs1.getString("options")).thenReturn("[]");
+            when(rs1.getString("image_url")).thenReturn(null);
+            when(rs1.getObject("media_file_id", UUID.class)).thenReturn(null);
+            when(rs1.getString("correct_answer")).thenReturn("B");
+            when(rs1.getString("explanation")).thenReturn("E1");
+
+            var rs2 = mock(java.sql.ResultSet.class);
+            when(rs2.getInt("question_id")).thenReturn(502);
+            when(rs2.getInt("chapter")).thenReturn(2);
+            when(rs2.getString("question_text")).thenReturn("Q2");
+            when(rs2.getString("options")).thenReturn("[]");
+            when(rs2.getString("image_url")).thenReturn(null);
+            when(rs2.getObject("media_file_id", UUID.class)).thenReturn(null);
+            when(rs2.getString("correct_answer")).thenReturn("B");
+            when(rs2.getString("explanation")).thenReturn("E2");
+            return List.of(mapper.mapRow(rs1, 0), mapper.mapRow(rs2, 1));
+        });
+
+        CriticalSessionResponse result = sessionService.start(userId, "A1", "REVIEW", false);
+
+        assertThat(result.sessionId()).isEqualTo(newSessionId);
+        assertThat(result.mode()).isEqualTo("REVIEW");
+        assertThat(result.totalQuestions()).isEqualTo(2);
+        assertThat(result.answeredQuestions()).isZero();
+        assertThat(result.answers()).isEmpty();
+        assertThat(result.questions()).allMatch(q -> !q.learnedBeforeSession());
     }
 }
