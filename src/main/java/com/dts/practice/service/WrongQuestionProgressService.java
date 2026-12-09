@@ -33,7 +33,8 @@ public class WrongQuestionProgressService {
         Question question = questionRepository.findById(questionId).orElse(null);
         int chapterId = (question != null && question.getChapter() != null) ? question.getChapter() : 1;
         boolean isCritical = question != null && Boolean.TRUE.equals(question.getIsCritical());
-        boolean isCorrect = question != null && selectedAnswer.trim().equalsIgnoreCase(question.getCorrectAnswer());
+        String normalizedAnswer = selectedAnswer.trim().toUpperCase(Locale.ROOT);
+        boolean isCorrect = question != null && normalizedAnswer.equalsIgnoreCase(question.getCorrectAnswer());
 
         // When answered correctly, needsReview becomes false. When wrong, needsReview remains true.
         progressSyncClient.syncQuestionProgress(
@@ -46,7 +47,9 @@ public class WrongQuestionProgressService {
                 "REVIEW",
                 null,
                 !isCorrect,
-                answeredAt != null ? answeredAt : Instant.now()
+                answeredAt != null ? answeredAt : Instant.now(),
+                normalizedAnswer,
+                isCorrect
         );
     }
 

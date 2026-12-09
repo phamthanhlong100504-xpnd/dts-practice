@@ -3,6 +3,7 @@ package com.dts.practice.service;
 import com.dts.practice.dto.response.WrongReviewAnswerResponse;
 import com.dts.practice.dto.response.WrongReviewSessionResponse;
 import com.dts.practice.exception.BusinessException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -13,13 +14,17 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+
+import static com.dts.practice.service.ReviewSessionJsonSupport.StoredAnswer;
 
 @Service
 @RequiredArgsConstructor
 public class WrongReviewInteractionService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper objectMapper;
     private final WrongQuestionProgressService wrongQuestionProgressService;
     private final WrongReviewSessionService wrongReviewSessionService;
 
@@ -41,6 +46,14 @@ public class WrongReviewInteractionService {
             );
         }
 
+        List<Integer> questionIds =
+                ReviewSessionJsonSupport.parseIdList(objectMapper, session.questionIdsJson());
+        if (!questionIds.contains(questionId)) {
+            throw BusinessException.badRequest(
+                    "Question is not in this review session"
+            );
+        }
+
         String answer = selectedAnswer
                 .trim()
                 .toUpperCase(Locale.ROOT);
@@ -53,11 +66,8 @@ public class WrongReviewInteractionService {
                            FROM jsonb_array_elements(q.options) option
                            WHERE upper(btrim(option->>'label')) = ?
                        ) AS valid_option
-                FROM wrong_question_review_session_questions sq
-                JOIN questions q
-                  ON q.id = sq.question_id
-                WHERE sq.session_id = ?
-                  AND sq.question_id = ?
+                FROM questions q
+                WHERE q.id = ?
                   AND q.bank_version = ?
                   AND jsonb_exists(
                       q.applicable_licenses,
@@ -70,7 +80,6 @@ public class WrongReviewInteractionService {
                         rs.getBoolean("valid_option")
                 ),
                 answer,
-                sessionId,
                 questionId,
                 session.bankVersion(),
                 session.licenseClass()
@@ -92,28 +101,12 @@ public class WrongReviewInteractionService {
             );
         }
 
-        List<SavedAnswer> existing = jdbcTemplate.query("""
-                SELECT selected_answer,
-                       is_correct,
-                       answered_at
-                FROM wrong_question_review_answers
-                WHERE session_id = ?
-                  AND question_id = ?
-                """,
-                (rs, rowNum) -> new SavedAnswer(
-                        rs.getString("selected_answer"),
-                        rs.getBoolean("is_correct"),
-                        rs.getTimestamp("answered_at").toInstant()
-                ),
-                sessionId,
-                questionId
-        );
+        Map<Integer, StoredAnswer> storedAnswers =
+                ReviewSessionJsonSupport.parseAnswers(objectMapper, session.answersJson());
+        StoredAnswer saved = storedAnswers.get(questionId);
 
         // Request gửi lại cùng đáp án không ghi lại progress hoặc answered_at.
-        if (!existing.isEmpty()
-                && existing.get(0).selectedAnswer().equals(answer)) {
-            SavedAnswer saved = existing.get(0);
-
+        if (saved != null && saved.selectedAnswer().equals(answer)) {
             return new WrongReviewAnswerResponse(
                     questionId,
                     saved.selectedAnswer(),
@@ -128,27 +121,22 @@ public class WrongReviewInteractionService {
                 question.correctAnswer()
         );
 
-        Timestamp storedTime = jdbcTemplate.queryForObject("""
-                INSERT INTO wrong_question_review_answers
-                    (session_id, question_id, selected_answer,
-                     is_correct, answered_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (session_id, question_id)
-                DO UPDATE SET
-                    selected_answer = EXCLUDED.selected_answer,
-                    is_correct = EXCLUDED.is_correct,
-                    answered_at = EXCLUDED.answered_at
-                RETURNING answered_at
-                """,
-                (rs, rowNum) -> rs.getTimestamp(1),
-                sessionId,
-                questionId,
-                answer,
-                correct,
-                Timestamp.from(Instant.now())
-        );
+        Timestamp storedTime = jdbcTemplate.queryForObject("SELECT clock_timestamp()", Timestamp.class);
+        Instant answeredAt = storedTime != null ? storedTime.toInstant() : Instant.now();
 
-        Instant answeredAt = storedTime.toInstant();
+        storedAnswers.put(questionId, new StoredAnswer(answer, correct, answeredAt));
+
+        jdbcTemplate.update("""
+                UPDATE wrong_question_review_sessions
+                SET answers = ?::jsonb
+                WHERE id = ?
+                  AND user_id = ?
+                  AND status = 'IN_PROGRESS'
+                """,
+                ReviewSessionJsonSupport.writeAnswers(objectMapper, storedAnswers),
+                sessionId,
+                userId
+        );
 
         // Đáp án của session và needsReview commit cùng một transaction.
         wrongQuestionProgressService.recordAnswer(
@@ -185,27 +173,31 @@ public class WrongReviewInteractionService {
             );
         }
 
-        List<Integer> positions = jdbcTemplate.query("""
-                SELECT sq.question_order
-                FROM wrong_question_review_session_questions sq
-                JOIN questions q
-                  ON q.id = sq.question_id
-                WHERE sq.session_id = ?
-                  AND sq.question_id = ?
+        List<Integer> questionIds =
+                ReviewSessionJsonSupport.parseIdList(objectMapper, session.questionIdsJson());
+        if (!questionIds.contains(questionId)) {
+            throw BusinessException.badRequest(
+                    "Question is not in this review session"
+            );
+        }
+
+        List<Integer> matched = jdbcTemplate.query("""
+                SELECT q.id
+                FROM questions q
+                WHERE q.id = ?
                   AND q.bank_version = ?
                   AND jsonb_exists(
                       q.applicable_licenses,
                       ?
                   )
                 """,
-                (rs, rowNum) -> rs.getInt("question_order"),
-                sessionId,
+                (rs, rowNum) -> rs.getInt("id"),
                 questionId,
                 session.bankVersion(),
                 session.licenseClass()
         );
 
-        if (positions.size() != 1) {
+        if (matched.size() != 1) {
             throw BusinessException.badRequest(
                     "Question is not in this review session"
             );
@@ -239,7 +231,9 @@ public class WrongReviewInteractionService {
                 SELECT license_class,
                        bank_version,
                        status,
-                       current_question_id
+                       current_question_id,
+                       question_ids::text AS question_ids_json,
+                       answers::text AS answers_json
                 FROM wrong_question_review_sessions
                 WHERE id = ?
                   AND user_id = ?
@@ -249,7 +243,9 @@ public class WrongReviewInteractionService {
                         rs.getString("license_class"),
                         rs.getString("bank_version"),
                         rs.getString("status"),
-                        rs.getInt("current_question_id")
+                        rs.getInt("current_question_id"),
+                        rs.getString("question_ids_json"),
+                        rs.getString("answers_json")
                 ),
                 sessionId,
                 userId
@@ -284,18 +280,14 @@ public class WrongReviewInteractionService {
             String licenseClass,
             String bankVersion,
             String status,
-            Integer currentQuestionId
+            Integer currentQuestionId,
+            String questionIdsJson,
+            String answersJson
     ) {}
 
     private record QuestionCheck(
             String correctAnswer,
             String explanation,
             boolean validOption
-    ) {}
-
-    private record SavedAnswer(
-            String selectedAnswer,
-            boolean isCorrect,
-            Instant answeredAt
     ) {}
 }

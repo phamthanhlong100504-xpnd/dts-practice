@@ -103,6 +103,18 @@ public class ProgressSyncClient {
             Integer questionId, Integer chapterId, Boolean critical,
             String dimension, Boolean learned, Boolean needsReview, Instant studiedAt
     ) {
+        syncQuestionProgress(
+                userId, licenseClass, bankVersion, questionId, chapterId,
+                critical, dimension, learned, needsReview, studiedAt, null, null
+        );
+    }
+
+    public void syncQuestionProgress(
+            UUID userId, String licenseClass, String bankVersion,
+            Integer questionId, Integer chapterId, Boolean critical,
+            String dimension, Boolean learned, Boolean needsReview, Instant studiedAt,
+            String selectedAnswer, Boolean isCorrect
+    ) {
         if (progressClient == null) return;
         Map<String, Object> payload = new HashMap<>();
         payload.put("eventId", UUID.randomUUID());
@@ -120,6 +132,12 @@ public class ProgressSyncClient {
         if (learned != null) payload.put("learned", learned);
         if (needsReview != null) payload.put("needsReview", needsReview);
         payload.put("studiedAt", studiedAt != null ? studiedAt : Instant.now());
+        if (selectedAnswer != null && !selectedAnswer.isBlank()) {
+            payload.put("selectedAnswer", selectedAnswer.trim());
+        }
+        if (isCorrect != null) {
+            payload.put("isCorrect", isCorrect);
+        }
 
         try {
             progressClient.post()
