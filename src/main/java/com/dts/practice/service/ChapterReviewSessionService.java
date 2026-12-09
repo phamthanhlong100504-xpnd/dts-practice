@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -25,6 +26,7 @@ public class ChapterReviewSessionService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final com.dts.practice.client.ProgressSyncClient progressSyncClient;
 
     @Transactional
     public ChapterReviewSessionResponse start(
@@ -67,6 +69,7 @@ public class ChapterReviewSessionService {
                 SELECT q.id
                 FROM questions q
                 WHERE q.bank_version = ?
+                  AND q.is_active = TRUE
                   AND q.chapter = ?
                   AND jsonb_exists(q.applicable_licenses, ?)
                 ORDER BY q.source_question_id, q.id
@@ -84,26 +87,31 @@ public class ChapterReviewSessionService {
             );
         }
 
-        Long learned = jdbcTemplate.queryForObject("""
-                SELECT COUNT(*)
-                FROM chapter_question_progress p
-                JOIN questions q ON q.id = p.question_id
-                WHERE p.user_id = ?
-                  AND p.license_class = ?
-                  AND p.bank_version = ?
-                  AND p.chapter_id = ?
-                  AND q.bank_version = p.bank_version
-                  AND q.chapter = p.chapter_id
-                  AND jsonb_exists(
-                      q.applicable_licenses,
-                      p.license_class
-                  )
-                """,
-                Long.class,
-                userId, license, CurrentQuestionBank.currentVersion(), chapterId
-        );
+        com.dts.practice.client.ChapterOverviewSyncDto overview =
+                progressSyncClient.getChapterOverview(userId, license);
 
-        if (learned == null || learned != snapshot.size()) {
+        if (overview == null || overview.chapters() == null) {
+            throw BusinessException.of(
+                    "PROGRESS_UNAVAILABLE",
+                    "Could not verify chapter completion status",
+                    HttpStatus.SERVICE_UNAVAILABLE
+            );
+        }
+
+        com.dts.practice.client.ChapterOverviewSyncDto.ChapterItemSyncDto chapterProgress =
+                overview.chapters().stream()
+                        .filter(item -> item.chapterId() != null && item.chapterId() == chapterId)
+                        .findFirst()
+                        .orElse(null);
+
+        boolean completed = chapterProgress != null
+                && ("COMPLETED".equalsIgnoreCase(chapterProgress.status())
+                || (chapterProgress.learnedQuestions() != null
+                && chapterProgress.totalQuestions() != null
+                && chapterProgress.totalQuestions() > 0
+                && chapterProgress.learnedQuestions() >= chapterProgress.totalQuestions()));
+
+        if (!completed) {
             throw BusinessException.of(
                     "CHAPTER_LEARNING_INCOMPLETE",
                     "Complete the chapter before starting review",
@@ -195,6 +203,10 @@ public class ChapterReviewSessionService {
         }
 
         Session session = rows.get(0);
+        Set<Integer> bookmarkedIds = progressSyncClient.getBookmarks(
+                userId,
+                session.licenseClass()
+        );
 
         List<ChapterReviewSessionResponse.Question> questions =
                 jdbcTemplate.query("""
@@ -213,15 +225,7 @@ public class ChapterReviewSessionService {
                                        ),
                                        ?
                                    )
-                               ) AS critical_for_license,
-                               EXISTS (
-                                   SELECT 1
-                                   FROM chapter_question_bookmarks b
-                                   WHERE b.user_id = ?
-                                     AND b.license_class = ?
-                                     AND b.bank_version = ?
-                                     AND b.question_id = q.id
-                               ) AS bookmarked
+                               ) AS critical_for_license
                         FROM chapter_review_session_questions sq
                         JOIN questions q
                           ON q.id = sq.question_id
@@ -234,28 +238,27 @@ public class ChapterReviewSessionService {
                           )
                         ORDER BY sq.question_order
                         """,
-                        (rs, rowNum) ->
-                                new ChapterReviewSessionResponse.Question(
-                                        rs.getInt("question_id"),
-                                        rs.getInt("question_order"),
-                                        rs.getString("question_text"),
-                                        parseOptions(
-                                                rs.getString("options")
-                                        ),
-                                        rs.getBoolean(
-                                                "critical_for_license"
-                                        ),
-                                        rs.getString("image_url"),
-                                        rs.getObject(
-                                                "media_file_id",
-                                                UUID.class
-                                        ),
-                                        rs.getBoolean("bookmarked")
-                                ),
+                        (rs, rowNum) -> {
+                            int qId = rs.getInt("question_id");
+                            return new ChapterReviewSessionResponse.Question(
+                                    qId,
+                                    rs.getInt("question_order"),
+                                    rs.getString("question_text"),
+                                    parseOptions(
+                                            rs.getString("options")
+                                    ),
+                                    rs.getBoolean(
+                                            "critical_for_license"
+                                    ),
+                                    rs.getString("image_url"),
+                                    rs.getObject(
+                                            "media_file_id",
+                                            UUID.class
+                                    ),
+                                    bookmarkedIds.contains(qId)
+                            );
+                        },
                         session.licenseClass(),
-                        userId,
-                        session.licenseClass(),
-                        session.bankVersion(),
                         sessionId,
                         session.bankVersion(),
                         chapterId,

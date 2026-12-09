@@ -83,6 +83,21 @@ public class ProgressSyncClient {
         }
     }
 
+    public ChapterOverviewSyncDto getChapterOverview(UUID userId, String licenseClass) {
+        if (progressClient == null) return null;
+        try {
+            ApiResponseDto<ChapterOverviewSyncDto> response = progressClient.get()
+                    .uri("/internal/v1/practice/users/{userId}/chapters/overview?licenseClass={license}", userId, licenseClass)
+                    .header("X-DTS-Internal-Key", internalKey)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<ApiResponseDto<ChapterOverviewSyncDto>>() {});
+            return response != null ? response.data() : null;
+        } catch (Exception ex) {
+            log.warn("Could not fetch chapter overview from dts-progress for user {}: {}", userId, ex.getMessage());
+            return null;
+        }
+    }
+
     public void syncQuestionProgress(
             UUID userId, String licenseClass, String bankVersion,
             Integer questionId, Integer chapterId, Boolean critical,
