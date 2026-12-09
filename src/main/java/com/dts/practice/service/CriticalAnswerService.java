@@ -175,7 +175,9 @@ public class CriticalAnswerService {
                 userId
         );
 
-        // Sync critical question progress to dts-progress
+        // Sync critical question progress to dts-progress:
+        // - learned = true for any answered critical question (correct or wrong)
+        // - needsReview = true only when wrong; when right, keep existing wrong-review flag untouched
         progressSyncClient.syncQuestionProgress(
                 userId,
                 license,
@@ -184,8 +186,8 @@ public class CriticalAnswerService {
                 question.chapter(),
                 true,
                 "CRITICAL",
-                correct,
-                null,
+                true,
+                correct ? null : Boolean.TRUE,
                 answeredAt,
                 answer,
                 correct

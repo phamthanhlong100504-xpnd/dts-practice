@@ -78,18 +78,8 @@ public class CriticalSessionService {
 
         ActiveSession current = active.isEmpty() ? null : active.get(0);
 
-        if (current != null) {
-            if (!mode.equals(current.mode())) {
-                throw BusinessException.of(
-                        "ACTIVE_CRITICAL_SESSION_EXISTS",
-                        "Another critical-question round is in progress",
-                        HttpStatus.CONFLICT
-                );
-            }
-
-            if (!restart) {
-                return get(current.id(), userId);
-            }
+        if (current != null && mode.equals(current.mode()) && !restart && "REVIEW".equals(mode)) {
+            return get(current.id(), userId);
         }
 
         com.dts.practice.client.CriticalOverviewSyncDto overview =
@@ -117,7 +107,7 @@ public class CriticalSessionService {
                     Instant answeredAt = null;
                     if (item != null && item.lastStudiedAt() != null) {
                         try {
-                            answeredAt = Instant.parse(item.lastStudiedAt());
+                            answeredAt = java.time.OffsetDateTime.parse(item.lastStudiedAt()).toInstant();
                         } catch (Exception ignored) {}
                     }
                     return new SnapshotQuestion(
@@ -161,6 +151,21 @@ public class CriticalSessionService {
             );
         }
 
+        if (current != null) {
+            if (mode.equals(current.mode()) && !restart) {
+                return get(current.id(), userId);
+            }
+            boolean canSupersedeStaleContinue =
+                    "REVIEW".equals(mode) && "CONTINUE".equals(current.mode()) && alreadyLearned == snapshot.size();
+            if (!mode.equals(current.mode()) && !canSupersedeStaleContinue) {
+                throw BusinessException.of(
+                        "ACTIVE_CRITICAL_SESSION_EXISTS",
+                        "Another critical-question round is in progress",
+                        HttpStatus.CONFLICT
+                );
+            }
+        }
+
         int cursor = snapshot.stream()
                 .filter(question -> !question.initialLearned())
                 .findFirst()
@@ -180,7 +185,6 @@ public class CriticalSessionService {
                     WHERE id = ?
                       AND user_id = ?
                       AND status = 'IN_PROGRESS'
-                      AND mode = 'REVIEW'
                     """,
                     current.id(), userId
             );
