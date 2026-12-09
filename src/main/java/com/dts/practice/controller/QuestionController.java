@@ -36,6 +36,17 @@ public class QuestionController {
         );
     }
 
+    @GetMapping("/batch")
+    @PreAuthorize("hasAuthority('PERM_practice:read')")
+    public ApiResponse<List<QuestionResponse>> getByIds(
+            @RequestParam List<Integer> ids,
+            @RequestParam(required = false) String licenseClass
+    ) {
+        return ApiResponse.ok(
+                questionService.getByIds(ids, licenseClass)
+        );
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('PERM_practice:read')")
     public ApiResponse<QuestionResponse> getById(

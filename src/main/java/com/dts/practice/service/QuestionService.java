@@ -109,6 +109,47 @@ public class QuestionService {
         return getById(id, null);
     }
 
+    public List<QuestionResponse> getByIds(List<Integer> ids, String licenseClass) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        String license = normalizeLicenseClass(licenseClass);
+        String bankVersion = CurrentQuestionBank.currentVersion();
+        List<Integer> distinctIds = ids.stream()
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .limit(600)
+                .toList();
+        if (distinctIds.isEmpty()) {
+            return List.of();
+        }
+
+        java.util.Map<Integer, Question> byId = questionRepository.findAllById(distinctIds)
+                .stream()
+                .filter(q -> !Boolean.FALSE.equals(q.getIsActive()))
+                .filter(q -> bankVersion.equals(q.getBankVersion()))
+                .filter(q -> license == null || (q.getApplicableLicenses() != null
+                        && q.getApplicableLicenses().contains(license)))
+                .collect(Collectors.toMap(Question::getId, q -> q));
+
+        List<QuestionResponse> ordered = new java.util.ArrayList<>();
+        for (Integer id : distinctIds) {
+            Question question = byId.get(id);
+            if (question == null) {
+                continue;
+            }
+            QuestionResponse response = questionMapper.toResponse(question);
+            if (license != null) {
+                boolean isCritical = Boolean.TRUE.equals(question.getIsCritical())
+                        && question.getCriticalLicenses() != null
+                        && question.getCriticalLicenses().contains(license);
+                response = withCriticalFlag(response, isCritical);
+            }
+            ordered.add(response);
+        }
+        return ordered;
+    }
+
     public List<QuestionResponse> getCriticalQuestions(String licenseClass) {
         String license = normalizeLicenseClass(licenseClass);
 
