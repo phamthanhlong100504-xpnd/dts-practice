@@ -42,18 +42,19 @@ public class CriticalCursorService {
             throw BusinessException.conflict("Critical-question session is completed");
         }
 
-        List<Integer> positions = jdbcTemplate.query("""
-                SELECT sq.question_order
-                FROM critical_question_session_questions sq
-                JOIN questions q ON q.id = sq.question_id
-                WHERE sq.session_id = ? AND sq.question_id = ?
-                  AND q.bank_version = ? AND q.is_critical = TRUE
+        List<Integer> matched = jdbcTemplate.query("""
+                SELECT q.id
+                FROM questions q
+                WHERE q.id = ?
+                  AND q.bank_version = ?
+                  AND q.is_active = TRUE
+                  AND q.is_critical = TRUE
                   AND jsonb_exists(q.critical_licenses, ?)
                   AND jsonb_exists(q.applicable_licenses, ?)
-                """, (rs, rowNum) -> rs.getInt("question_order"),
-                sessionId, questionId, CurrentQuestionBank.currentVersion(),
+                """, (rs, rowNum) -> rs.getInt("id"),
+                questionId, CurrentQuestionBank.currentVersion(),
                 session.licenseClass(), session.licenseClass());
-        if (positions.size() != 1) {
+        if (matched.size() != 1) {
             throw BusinessException.badRequest(
                     "Question is not in this critical-question round");
         }

@@ -11,7 +11,6 @@ import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -20,6 +19,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+
+import static com.dts.practice.service.ReviewSessionJsonSupport.StoredAnswer;
 
 @Service
 @RequiredArgsConstructor
@@ -191,68 +192,44 @@ public class CriticalSessionService {
             }
         }
 
+        List<Integer> initialLearnedIds = snapshot.stream()
+                .filter(SnapshotQuestion::initialLearned)
+                .map(SnapshotQuestion::questionId)
+                .toList();
+
+        // Bản ghi learned cũ có thể chưa lưu đáp án.
+        // Chỉ khôi phục lựa chọn khi dữ liệu canonical thực sự có đáp án.
+        Map<Integer, StoredAnswer> initialAnswers = new LinkedHashMap<>();
+        for (SnapshotQuestion question : snapshot) {
+            if (question.initialLearned()
+                    && question.selectedAnswer() != null
+                    && question.isCorrect() != null
+                    && question.lastAnsweredAt() != null) {
+                initialAnswers.put(
+                        question.questionId(),
+                        new StoredAnswer(
+                                question.selectedAnswer(),
+                                question.isCorrect(),
+                                question.lastAnsweredAt()
+                        )
+                );
+            }
+        }
+
         UUID sessionId = jdbcTemplate.queryForObject("""
                 INSERT INTO critical_question_sessions
                     (user_id, license_class, bank_version, mode,
-                     current_question_id, total_questions)
-                VALUES (?, ?, ?, ?, ?, ?)
+                     current_question_id, total_questions,
+                     initial_learned_ids, answers)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb)
                 RETURNING id
                 """,
                 (rs, rowNum) -> rs.getObject(1, UUID.class),
                 userId, license, CurrentQuestionBank.currentVersion(), mode,
-                cursor, snapshot.size()
+                cursor, snapshot.size(),
+                ReviewSessionJsonSupport.writeJson(objectMapper, initialLearnedIds),
+                ReviewSessionJsonSupport.writeAnswers(objectMapper, initialAnswers)
         );
-
-        jdbcTemplate.batchUpdate("""
-                INSERT INTO critical_question_session_questions
-                    (session_id, question_id, question_order,
-                     initial_learned)
-                VALUES (?, ?, ?, ?)
-                """,
-                snapshot,
-                snapshot.size(),
-                (statement, question) -> {
-                    statement.setObject(1, sessionId);
-                    statement.setInt(2, question.questionId());
-                    statement.setInt(3, question.position());
-                    statement.setBoolean(4, question.initialLearned());
-                }
-        );
-
-        // Bản ghi learned cũ có thể chưa lưu đáp án.
-        // Chỉ khôi phục lựa chọn khi dữ liệu canonical thực sự có đáp án.
-        List<SnapshotQuestion> knownAnswers = snapshot.stream()
-                .filter(question -> question.initialLearned()
-                        && question.selectedAnswer() != null
-                        && question.isCorrect() != null
-                        && question.lastAnsweredAt() != null)
-                .toList();
-
-        if (!knownAnswers.isEmpty()) {
-            jdbcTemplate.batchUpdate("""
-                    INSERT INTO critical_question_session_answers
-                        (session_id, question_id, selected_answer,
-                         is_correct, answered_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    knownAnswers,
-                    knownAnswers.size(),
-                    (statement, question) -> {
-                        statement.setObject(1, sessionId);
-                        statement.setInt(2, question.questionId());
-                        statement.setString(
-                                3, question.selectedAnswer()
-                        );
-                        statement.setBoolean(
-                                4, question.isCorrect()
-                        );
-                        statement.setTimestamp(
-                                5,
-                                Timestamp.from(question.lastAnsweredAt())
-                        );
-                    }
-            );
-        }
 
         return get(sessionId, userId);
     }
@@ -262,6 +239,8 @@ public class CriticalSessionService {
         List<SessionRow> sessions = jdbcTemplate.query("""
                 SELECT id, license_class, bank_version, mode, status,
                        total_questions, current_question_id,
+                       initial_learned_ids::text AS initial_learned_ids_json,
+                       answers::text AS answers_json,
                        started_at, completed_at
                 FROM critical_question_sessions
                 WHERE id = ? AND user_id = ?
@@ -277,6 +256,8 @@ public class CriticalSessionService {
                                 "current_question_id",
                                 Integer.class
                         ),
+                        rs.getString("initial_learned_ids_json"),
+                        rs.getString("answers_json"),
                         rs.getTimestamp("started_at").toInstant(),
                         rs.getTimestamp("completed_at") == null
                                 ? null
@@ -293,83 +274,83 @@ public class CriticalSessionService {
         }
 
         SessionRow session = sessions.get(0);
+        Set<Integer> initialLearnedIds =
+                ReviewSessionJsonSupport.parseIdSet(objectMapper, session.initialLearnedIdsJson());
+        Map<Integer, StoredAnswer> storedAnswers =
+                ReviewSessionJsonSupport.parseAnswers(objectMapper, session.answersJson());
 
         Set<Integer> bookmarkedIds = progressSyncClient.getBookmarks(userId, session.licenseClass());
 
-        List<CriticalSessionResponse.Question> questions =
+        List<QuestionMeta> questionRows =
                 jdbcTemplate.query("""
-                        SELECT sq.question_id,
-                               sq.question_order,
-                               sq.initial_learned,
+                        SELECT q.id AS question_id,
                                q.chapter,
                                q.question_text,
                                q.options::text AS options,
+                               q.correct_answer,
+                               q.explanation,
                                q.image_url,
                                q.media_file_id
-                        FROM critical_question_session_questions sq
-                        JOIN questions q ON q.id = sq.question_id
-                        WHERE sq.session_id = ?
-                        ORDER BY sq.question_order
+                        FROM questions q
+                        WHERE q.bank_version = ?
+                          AND q.is_active = TRUE
+                          AND q.is_critical = TRUE
+                          AND jsonb_exists(q.critical_licenses, ?)
+                        ORDER BY q.source_question_id, q.id
                         """,
-                        (rs, rowNum) ->
-                                new CriticalSessionResponse.Question(
-                                        rs.getInt("question_id"),
-                                        rs.getInt("question_order"),
-                                        rs.getInt("chapter"),
-                                        rs.getString("question_text"),
-                                        parseOptions(
-                                                rs.getString("options")
-                                        ),
-                                        true,
-                                        rs.getString("image_url"),
-                                        rs.getObject(
-                                                "media_file_id",
-                                                UUID.class
-                                        ),
-                                        bookmarkedIds.contains(rs.getInt("question_id")),
-                                        rs.getBoolean("initial_learned")
-                                ),
-                        sessionId
+                        (rs, rowNum) -> {
+                            int qId = rs.getInt("question_id");
+                            return new QuestionMeta(
+                                    new CriticalSessionResponse.Question(
+                                            qId,
+                                            rowNum + 1,
+                                            rs.getInt("chapter"),
+                                            rs.getString("question_text"),
+                                            parseOptions(rs.getString("options")),
+                                            true,
+                                            rs.getString("image_url"),
+                                            rs.getObject("media_file_id", UUID.class),
+                                            bookmarkedIds.contains(qId),
+                                            initialLearnedIds.contains(qId)
+                                    ),
+                                    rs.getString("correct_answer"),
+                                    rs.getString("explanation")
+                            );
+                        },
+                        session.bankVersion(),
+                        session.licenseClass()
                 );
 
-        if (questions.size() != session.totalQuestions()) {
+        if (questionRows.isEmpty()) {
             throw BusinessException.conflict(
                     "Critical-question snapshot is incomplete"
             );
         }
 
+        List<CriticalSessionResponse.Question> questions = questionRows.stream()
+                .map(QuestionMeta::question)
+                .toList();
+
         Map<Integer, CriticalSessionResponse.Answer> answers =
                 new LinkedHashMap<>();
 
-        jdbcTemplate.query("""
-                SELECT a.question_id,
-                       a.selected_answer,
-                       a.is_correct,
-                       a.answered_at,
-                       q.correct_answer,
-                       q.explanation
-                FROM critical_question_session_answers a
-                JOIN critical_question_session_questions sq
-                  ON sq.session_id = a.session_id
-                 AND sq.question_id = a.question_id
-                JOIN questions q ON q.id = a.question_id
-                WHERE a.session_id = ?
-                ORDER BY sq.question_order
-                """,
-                (RowCallbackHandler) rs -> answers.put(
-                        rs.getInt("question_id"),
+        for (QuestionMeta row : questionRows) {
+            int qId = row.question().questionId();
+            StoredAnswer stored = storedAnswers.get(qId);
+            if (stored != null) {
+                answers.put(
+                        qId,
                         new CriticalSessionResponse.Answer(
-                                rs.getInt("question_id"),
-                                rs.getString("selected_answer"),
-                                rs.getBoolean("is_correct"),
-                                rs.getString("correct_answer"),
-                                rs.getString("explanation"),
-                                rs.getTimestamp("answered_at")
-                                        .toInstant()
+                                qId,
+                                stored.selectedAnswer(),
+                                stored.isCorrect(),
+                                row.correctAnswer(),
+                                row.explanation(),
+                                stored.answeredAt()
                         )
-                ),
-                sessionId
-        );
+                );
+            }
+        }
 
         int answered = (int) questions.stream()
                 .filter(question -> question.learnedBeforeSession()
@@ -381,9 +362,7 @@ public class CriticalSessionService {
                         .equals(session.currentQuestionId()))
                 .map(CriticalSessionResponse.Question::position)
                 .findFirst()
-                .orElseThrow(() -> BusinessException.conflict(
-                        "Critical-question cursor is invalid"
-                ));
+                .orElse(1);
 
         return new CriticalSessionResponse(
                 session.id(),
@@ -391,10 +370,10 @@ public class CriticalSessionService {
                 session.bankVersion(),
                 session.mode(),
                 session.status(),
-                session.totalQuestions(),
+                questions.size(),
                 answered,
                 currentPosition,
-                session.currentQuestionId(),
+                questions.get(currentPosition - 1).questionId(),
                 List.copyOf(questions),
                 answers,
                 session.startedAt(),
@@ -461,6 +440,12 @@ public class CriticalSessionService {
             Instant lastAnsweredAt
     ) {}
 
+    private record QuestionMeta(
+            CriticalSessionResponse.Question question,
+            String correctAnswer,
+            String explanation
+    ) {}
+
     private record SessionRow(
             UUID id,
             String licenseClass,
@@ -469,6 +454,8 @@ public class CriticalSessionService {
             String status,
             int totalQuestions,
             Integer currentQuestionId,
+            String initialLearnedIdsJson,
+            String answersJson,
             Instant startedAt,
             Instant completedAt
     ) {}

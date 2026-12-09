@@ -520,14 +520,12 @@ public class ContentBuilderQuestionSyncService {
                     EXISTS(SELECT 1 FROM exam_answers WHERE question_id = ?)
                     OR EXISTS(SELECT 1 FROM exams WHERE critical_question_id = ? OR ? = ANY(question_ids))
                     OR EXISTS(SELECT 1 FROM preset_exam_set_questions WHERE question_id = ?)
-                    OR EXISTS(SELECT 1 FROM critical_question_session_questions WHERE question_id = ?)
                     OR EXISTS(SELECT 1 FROM critical_question_sessions WHERE current_question_id = ?)
-                    OR EXISTS(SELECT 1 FROM wrong_question_review_session_questions WHERE question_id = ?)
-                    OR EXISTS(SELECT 1 FROM wrong_question_review_sessions WHERE current_question_id = ?)
+                    OR EXISTS(SELECT 1 FROM wrong_question_review_sessions WHERE current_question_id = ? OR question_ids @> to_jsonb(?::int))
                 )
                 """,
                 Boolean.class,
-                questionId, questionId, questionId, questionId, questionId, questionId, questionId, questionId
+                questionId, questionId, questionId, questionId, questionId, questionId, questionId
         );
         return Boolean.TRUE.equals(referenced);
     }

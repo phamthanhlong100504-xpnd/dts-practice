@@ -2,6 +2,7 @@ package com.dts.practice.service;
 
 import com.dts.practice.dto.response.WrongReviewSessionResponse;
 import com.dts.practice.exception.BusinessException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -10,13 +11,17 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+
+import static com.dts.practice.service.ReviewSessionJsonSupport.StoredAnswer;
 
 @Service
 @RequiredArgsConstructor
 public class WrongReviewFinishService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper objectMapper;
     private final WrongQuestionProgressService wrongQuestionProgressService;
     private final WrongReviewSessionService wrongReviewSessionService;
 
@@ -29,7 +34,8 @@ public class WrongReviewFinishService {
                 SELECT license_class,
                        bank_version,
                        status,
-                       total_questions
+                       total_questions,
+                       answers::text AS answers_json
                 FROM wrong_question_review_sessions
                 WHERE id = ?
                   AND user_id = ?
@@ -39,7 +45,8 @@ public class WrongReviewFinishService {
                         rs.getString("license_class"),
                         rs.getString("bank_version"),
                         rs.getString("status"),
-                        rs.getInt("total_questions")
+                        rs.getInt("total_questions"),
+                        rs.getString("answers_json")
                 ),
                 sessionId,
                 userId
@@ -73,23 +80,13 @@ public class WrongReviewFinishService {
             );
         }
 
-        AnswerCounts counts = jdbcTemplate.queryForObject("""
-                SELECT COUNT(*) AS answered,
-                       COUNT(*) FILTER (
-                           WHERE is_correct
-                       ) AS correct
-                FROM wrong_question_review_answers
-                WHERE session_id = ?
-                """,
-                (rs, rowNum) -> new AnswerCounts(
-                        rs.getInt("answered"),
-                        rs.getInt("correct")
-                ),
-                sessionId
-        );
+        Map<Integer, StoredAnswer> storedAnswers =
+                ReviewSessionJsonSupport.parseAnswers(objectMapper, session.answersJson());
 
-        int answered = counts.answered();
-        int correct = counts.correct();
+        int answered = storedAnswers.size();
+        int correct = (int) storedAnswers.values().stream()
+                .filter(StoredAnswer::isCorrect)
+                .count();
         int wrong = answered - correct;
         int unanswered = session.totalQuestions() - answered;
 
@@ -148,11 +145,7 @@ public class WrongReviewFinishService {
             String licenseClass,
             String bankVersion,
             String status,
-            int totalQuestions
-    ) {}
-
-    private record AnswerCounts(
-            int answered,
-            int correct
+            int totalQuestions,
+            String answersJson
     ) {}
 }

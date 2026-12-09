@@ -11,7 +11,6 @@ import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -19,6 +18,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+
+import static com.dts.practice.service.ReviewSessionJsonSupport.StoredAnswer;
 
 @Service
 @RequiredArgsConstructor
@@ -79,11 +80,15 @@ public class WrongReviewSessionService {
             );
         }
 
+        List<Integer> questionIds = snapshot.stream()
+                .map(WrongQuestionProgressService.ReviewState::questionId)
+                .toList();
+
         UUID sessionId = jdbcTemplate.queryForObject("""
                 INSERT INTO wrong_question_review_sessions
                     (user_id, license_class, bank_version, total_questions,
-                     current_question_id, unanswered_count)
-                VALUES (?, ?, ?, ?, ?, ?)
+                     current_question_id, unanswered_count, question_ids, answers)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, '{}'::jsonb)
                 RETURNING id
                 """,
                 (rs, rowNum) -> rs.getObject(1, UUID.class),
@@ -92,43 +97,8 @@ public class WrongReviewSessionService {
                 CurrentQuestionBank.currentVersion(),
                 snapshot.size(),
                 snapshot.get(0).questionId(),
-                snapshot.size()
-        );
-
-        Map<Integer, Integer> orderByQuestionId = new HashMap<>();
-        for (int index = 0; index < snapshot.size(); index++) {
-            orderByQuestionId.put(
-                    snapshot.get(index).questionId(),
-                    index + 1
-            );
-        }
-
-        jdbcTemplate.batchUpdate("""
-                INSERT INTO wrong_question_review_session_questions
-                    (session_id, question_id, question_order,
-                     previous_wrong_answer, last_wrong_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                snapshot,
                 snapshot.size(),
-                (statement, state) -> {
-                    statement.setObject(1, sessionId);
-                    statement.setInt(2, state.questionId());
-                    statement.setInt(
-                            3,
-                            orderByQuestionId.get(state.questionId())
-                    );
-                    statement.setString(
-                            4,
-                            state.previousWrongAnswer()
-                    );
-                    statement.setTimestamp(
-                            5,
-                            state.lastWrongAt() == null
-                                    ? null
-                                    : Timestamp.from(state.lastWrongAt())
-                    );
-                }
+                ReviewSessionJsonSupport.writeJson(objectMapper, questionIds)
         );
 
         return get(sessionId, userId);
@@ -144,6 +114,8 @@ public class WrongReviewSessionService {
                        total_questions, current_question_id,
                        answered_questions, correct_count, wrong_count,
                        unanswered_count, remaining_count,
+                       question_ids::text AS question_ids_json,
+                       answers::text AS answers_json,
                        started_at, completed_at
                 FROM wrong_question_review_sessions
                 WHERE id = ? AND user_id = ?
@@ -162,6 +134,8 @@ public class WrongReviewSessionService {
                         rs.getObject("remaining_count") == null
                                 ? null
                                 : rs.getLong("remaining_count"),
+                        rs.getString("question_ids_json"),
+                        rs.getString("answers_json"),
                         rs.getTimestamp("started_at").toInstant(),
                         rs.getTimestamp("completed_at") == null
                                 ? null
@@ -184,14 +158,32 @@ public class WrongReviewSessionService {
             );
         }
 
+        List<Integer> questionIds =
+                ReviewSessionJsonSupport.parseIdList(objectMapper, session.questionIdsJson());
+        Map<Integer, StoredAnswer> storedAnswers =
+                ReviewSessionJsonSupport.parseAnswers(objectMapper, session.answersJson());
+
         java.util.Set<Integer> bookmarkedIds = progressSyncClient.getBookmarks(userId, session.licenseClass());
+        List<WrongQuestionProgressService.ReviewState> activeWrongList =
+                wrongQuestionProgressService.findNeedsReview(
+                        userId,
+                        session.licenseClass(),
+                        session.bankVersion()
+                );
+        Map<Integer, WrongQuestionProgressService.ReviewState> wrongStates = new HashMap<>();
+        for (WrongQuestionProgressService.ReviewState state : activeWrongList) {
+            wrongStates.put(state.questionId(), state);
+        }
 
         List<WrongReviewSessionResponse.Question> questions =
                 jdbcTemplate.query("""
+                        WITH snapshot AS (
+                            SELECT value::integer AS question_id,
+                                   ordinality::integer AS question_order
+                            FROM jsonb_array_elements_text(?::jsonb) WITH ORDINALITY
+                        )
                         SELECT sq.question_id,
                                sq.question_order,
-                               sq.previous_wrong_answer,
-                               sq.last_wrong_at,
                                q.chapter,
                                q.question_text,
                                q.options::text AS options,
@@ -209,53 +201,38 @@ public class WrongReviewSessionService {
                                        ?
                                    )
                                ) AS critical_for_license
-                        FROM wrong_question_review_session_questions sq
+                        FROM snapshot sq
                         JOIN questions q
                           ON q.id = sq.question_id
-                        WHERE sq.session_id = ?
-                          AND q.bank_version = ?
+                        WHERE q.bank_version = ?
                           AND jsonb_exists(
                               q.applicable_licenses,
                               ?
                           )
                         ORDER BY sq.question_order
                         """,
-                        (rs, rowNum) ->
-                                new WrongReviewSessionResponse.Question(
-                                        rs.getInt("question_id"),
-                                        rs.getInt("question_order"),
-                                        rs.getInt("chapter"),
-                                        chapterTitle(
-                                                rs.getInt("chapter")
-                                        ),
-                                        rs.getString("question_text"),
-                                        parseOptions(
-                                                rs.getString("options")
-                                        ),
-                                        rs.getBoolean(
-                                                "critical_for_license"
-                                        ),
-                                        rs.getString("correct_answer"),
-                                        rs.getString("explanation"),
-                                        rs.getString("image_url"),
-                                        rs.getObject(
-                                                "media_file_id",
-                                                UUID.class
-                                        ),
-                                        rs.getString(
-                                                "previous_wrong_answer"
-                                        ),
-                                        rs.getTimestamp(
-                                                "last_wrong_at"
-                                        ) == null
-                                                ? null
-                                                : rs.getTimestamp(
-                                                        "last_wrong_at"
-                                                ).toInstant(),
-                                        bookmarkedIds.contains(rs.getInt("question_id"))
-                                ),
+                        (rs, rowNum) -> {
+                            int qId = rs.getInt("question_id");
+                            WrongQuestionProgressService.ReviewState wrongState = wrongStates.get(qId);
+                            return new WrongReviewSessionResponse.Question(
+                                    qId,
+                                    rs.getInt("question_order"),
+                                    rs.getInt("chapter"),
+                                    chapterTitle(rs.getInt("chapter")),
+                                    rs.getString("question_text"),
+                                    parseOptions(rs.getString("options")),
+                                    rs.getBoolean("critical_for_license"),
+                                    rs.getString("correct_answer"),
+                                    rs.getString("explanation"),
+                                    rs.getString("image_url"),
+                                    rs.getObject("media_file_id", UUID.class),
+                                    wrongState != null ? wrongState.previousWrongAnswer() : null,
+                                    wrongState != null ? wrongState.lastWrongAt() : null,
+                                    bookmarkedIds.contains(qId)
+                            );
+                        },
+                        ReviewSessionJsonSupport.writeJson(objectMapper, questionIds),
                         session.licenseClass(),
-                        sessionId,
                         session.bankVersion(),
                         session.licenseClass()
                 );
@@ -269,30 +246,19 @@ public class WrongReviewSessionService {
         Map<Integer, WrongReviewSessionResponse.Answer> answers =
                 new LinkedHashMap<>();
 
-        jdbcTemplate.query("""
-                SELECT a.question_id,
-                       a.selected_answer,
-                       a.is_correct,
-                       a.answered_at
-                FROM wrong_question_review_answers a
-                JOIN wrong_question_review_session_questions sq
-                  ON sq.session_id = a.session_id
-                 AND sq.question_id = a.question_id
-                WHERE a.session_id = ?
-                ORDER BY sq.question_order
-                """,
-                (RowCallbackHandler) rs -> answers.put(
-                        rs.getInt("question_id"),
+        for (WrongReviewSessionResponse.Question question : questions) {
+            StoredAnswer stored = storedAnswers.get(question.questionId());
+            if (stored != null) {
+                answers.put(
+                        question.questionId(),
                         new WrongReviewSessionResponse.Answer(
-                                rs.getString("selected_answer"),
-                                rs.getBoolean("is_correct"),
-                                rs.getTimestamp(
-                                        "answered_at"
-                                ).toInstant()
+                                stored.selectedAnswer(),
+                                stored.isCorrect(),
+                                stored.answeredAt()
                         )
-                ),
-                sessionId
-        );
+                );
+            }
+        }
 
         Integer currentPosition = questions.stream()
                 .filter(question ->
@@ -334,11 +300,7 @@ public class WrongReviewSessionService {
 
         long remaining = completed
                 ? session.remainingCount()
-                : wrongQuestionProgressService.countNeedsReview(
-                        userId,
-                        session.licenseClass(),
-                        session.bankVersion()
-                );
+                : activeWrongList.size();
 
         return new WrongReviewSessionResponse(
                 session.id(),
@@ -416,6 +378,8 @@ public class WrongReviewSessionService {
             int wrongCount,
             int unansweredCount,
             Long remainingCount,
+            String questionIdsJson,
+            String answersJson,
             Instant startedAt,
             Instant completedAt
     ) {}

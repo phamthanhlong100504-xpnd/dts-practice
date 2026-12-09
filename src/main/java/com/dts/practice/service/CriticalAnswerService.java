@@ -3,6 +3,7 @@ package com.dts.practice.service;
 import com.dts.practice.dto.request.SubmitCriticalAnswerRequest;
 import com.dts.practice.dto.response.CriticalAnswerResponse;
 import com.dts.practice.exception.BusinessException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -13,13 +14,18 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+
+import static com.dts.practice.service.ReviewSessionJsonSupport.StoredAnswer;
 
 @Service
 @RequiredArgsConstructor
 public class CriticalAnswerService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper objectMapper;
     private final com.dts.practice.client.ProgressSyncClient progressSyncClient;
 
     @Transactional
@@ -34,7 +40,9 @@ public class CriticalAnswerService {
 
         // Khóa phiên để answer và việc kết thúc phiên không ghi đè nhau.
         List<Session> sessions = jdbcTemplate.query("""
-                SELECT license_class, bank_version, status
+                SELECT license_class, bank_version, status,
+                       initial_learned_ids::text AS initial_learned_ids_json,
+                       answers::text AS answers_json
                 FROM critical_question_sessions
                 WHERE id = ? AND user_id = ?
                 FOR UPDATE
@@ -42,7 +50,9 @@ public class CriticalAnswerService {
                 (rs, rowNum) -> new Session(
                         rs.getString("license_class"),
                         rs.getString("bank_version"),
-                        rs.getString("status")
+                        rs.getString("status"),
+                        rs.getString("initial_learned_ids_json"),
+                        rs.getString("answers_json")
                 ),
                 request.sessionId(),
                 userId
@@ -75,29 +85,29 @@ public class CriticalAnswerService {
         }
 
         List<QuestionCheck> questions = jdbcTemplate.query("""
-                SELECT q.correct_answer,
+                SELECT q.chapter,
+                       q.correct_answer,
                        q.explanation,
                        EXISTS (
                            SELECT 1
                            FROM jsonb_array_elements(q.options) option
                            WHERE upper(btrim(option->>'label')) = ?
                        ) AS valid_option
-                FROM critical_question_session_questions sq
-                JOIN questions q ON q.id = sq.question_id
-                WHERE sq.session_id = ?
-                  AND sq.question_id = ?
+                FROM questions q
+                WHERE q.id = ?
                   AND q.bank_version = ?
+                  AND q.is_active = TRUE
                   AND q.is_critical = TRUE
                   AND jsonb_exists(q.critical_licenses, ?)
                   AND jsonb_exists(q.applicable_licenses, ?)
                 """,
                 (rs, rowNum) -> new QuestionCheck(
+                        rs.getInt("chapter"),
                         rs.getString("correct_answer"),
                         rs.getString("explanation"),
                         rs.getBoolean("valid_option")
                 ),
                 answer,
-                request.sessionId(),
                 request.questionId(),
                 CurrentQuestionBank.currentVersion(),
                 license,
@@ -120,33 +130,20 @@ public class CriticalAnswerService {
             );
         }
 
-        List<SavedAnswer> previous = jdbcTemplate.query("""
-                SELECT selected_answer, is_correct, answered_at
-                FROM critical_question_session_answers
-                WHERE session_id = ? AND question_id = ?
-                """,
-                (rs, rowNum) -> new SavedAnswer(
-                        rs.getString("selected_answer"),
-                        rs.getBoolean("is_correct"),
-                        rs.getTimestamp("answered_at").toInstant()
-                ),
-                request.sessionId(),
-                request.questionId()
-        );
+        Map<Integer, StoredAnswer> answersMap =
+                ReviewSessionJsonSupport.parseAnswers(objectMapper, session.answersJson());
+        StoredAnswer previous = answersMap.get(request.questionId());
 
         // Gửi lại cùng đáp án giữ nguyên thời điểm đã lưu, kể cả sau
         // khi phiên COMPLETED. SUPERSEDED đã bị chặn ở phía trên.
-        if (!previous.isEmpty()
-                && previous.get(0).selectedAnswer().equals(answer)) {
-            SavedAnswer saved = previous.get(0);
-
+        if (previous != null && previous.selectedAnswer().equals(answer)) {
             return new CriticalAnswerResponse(
                     request.questionId(),
                     answer,
-                    saved.isCorrect(),
+                    previous.isCorrect(),
                     question.correctAnswer(),
                     question.explanation(),
-                    saved.answeredAt()
+                    previous.answeredAt()
             );
         }
 
@@ -159,32 +156,23 @@ public class CriticalAnswerService {
         boolean correct =
                 answer.equalsIgnoreCase(question.correctAnswer());
 
-        jdbcTemplate.update("""
-                INSERT INTO critical_question_session_answers
-                    (session_id, question_id, selected_answer,
-                     is_correct, answered_at)
-                VALUES (?, ?, ?, ?, clock_timestamp())
-                ON CONFLICT (session_id, question_id)
-                DO UPDATE
-                SET selected_answer = EXCLUDED.selected_answer,
-                    is_correct = EXCLUDED.is_correct,
-                    answered_at = EXCLUDED.answered_at
-                """,
-                request.sessionId(),
+        Timestamp savedAt = jdbcTemplate.queryForObject("SELECT clock_timestamp()", Timestamp.class);
+        Instant answeredAt = savedAt != null ? savedAt.toInstant() : Instant.now();
+
+        answersMap.put(
                 request.questionId(),
-                answer,
-                correct
+                new StoredAnswer(answer, correct, answeredAt)
         );
 
-        // Đọc đúng timestamp PostgreSQL đã lưu ở độ chính xác microsecond.
-        Timestamp savedAt = jdbcTemplate.queryForObject("""
-                SELECT answered_at
-                FROM critical_question_session_answers
-                WHERE session_id = ? AND question_id = ?
+        jdbcTemplate.update("""
+                UPDATE critical_question_sessions
+                SET answers = ?::jsonb,
+                    updated_at = NOW()
+                WHERE id = ? AND user_id = ?
                 """,
-                Timestamp.class,
+                ReviewSessionJsonSupport.writeAnswers(objectMapper, answersMap),
                 request.sessionId(),
-                request.questionId()
+                userId
         );
 
         // Sync critical question progress to dts-progress
@@ -193,31 +181,37 @@ public class CriticalAnswerService {
                 license,
                 CurrentQuestionBank.currentVersion(),
                 request.questionId(),
-                1,
+                question.chapter(),
                 true,
                 "CRITICAL",
                 correct,
                 null,
-                savedAt != null ? savedAt.toInstant() : Instant.now()
+                answeredAt,
+                answer,
+                correct
         );
 
-        Long unanswered = jdbcTemplate.queryForObject("""
-                SELECT COUNT(*)
-                FROM critical_question_session_questions sq
-                WHERE sq.session_id = ?
-                  AND sq.initial_learned = FALSE
-                  AND NOT EXISTS (
-                      SELECT 1
-                      FROM critical_question_session_answers a
-                      WHERE a.session_id = sq.session_id
-                        AND a.question_id = sq.question_id
-                  )
+        Set<Integer> initialLearnedIds =
+                ReviewSessionJsonSupport.parseIdSet(objectMapper, session.initialLearnedIdsJson());
+
+        List<Integer> allCriticalIds = jdbcTemplate.queryForList("""
+                SELECT q.id
+                FROM questions q
+                WHERE q.bank_version = ?
+                  AND q.is_active = TRUE
+                  AND q.is_critical = TRUE
+                  AND jsonb_exists(q.critical_licenses, ?)
                 """,
-                Long.class,
-                request.sessionId()
+                Integer.class,
+                CurrentQuestionBank.currentVersion(),
+                license
         );
 
-        if (unanswered != null && unanswered == 0) {
+        long unanswered = allCriticalIds.stream()
+                .filter(id -> !initialLearnedIds.contains(id) && !answersMap.containsKey(id))
+                .count();
+
+        if (unanswered == 0) {
             jdbcTemplate.update("""
                     UPDATE critical_question_sessions
                     SET status = 'COMPLETED',
@@ -227,7 +221,7 @@ public class CriticalAnswerService {
                       AND user_id = ?
                       AND status = 'IN_PROGRESS'
                     """,
-                    savedAt,
+                    Timestamp.from(answeredAt),
                     request.sessionId(),
                     userId
             );
@@ -239,7 +233,7 @@ public class CriticalAnswerService {
                 correct,
                 question.correctAnswer(),
                 question.explanation(),
-                savedAt.toInstant()
+                answeredAt
         );
     }
 
@@ -260,18 +254,15 @@ public class CriticalAnswerService {
     private record Session(
             String licenseClass,
             String bankVersion,
-            String status
+            String status,
+            String initialLearnedIdsJson,
+            String answersJson
     ) {}
 
     private record QuestionCheck(
+            int chapter,
             String correctAnswer,
             String explanation,
             boolean validOption
-    ) {}
-
-    private record SavedAnswer(
-            String selectedAnswer,
-            boolean isCorrect,
-            Instant answeredAt
     ) {}
 }

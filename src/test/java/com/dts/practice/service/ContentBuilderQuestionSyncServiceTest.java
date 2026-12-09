@@ -182,12 +182,12 @@ class ContentBuilderQuestionSyncServiceTest {
         when(jdbcTemplate.queryForObject(
                 anyString(),
                 eq(Boolean.class),
-                eq(102), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt()
+                eq(102), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt()
         )).thenReturn(Boolean.FALSE);
         when(jdbcTemplate.queryForObject(
                 anyString(),
                 eq(Boolean.class),
-                eq(103), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt()
+                eq(103), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt()
         )).thenReturn(Boolean.TRUE);
 
         UUID presetId = UUID.randomUUID();
