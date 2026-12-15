@@ -50,6 +50,7 @@ public class SecurityConfig {
                 // Dedicated HMAC is mandatory inside the internal controllers; no user JWT on service calls.
                 .requestMatchers("/api/v1/questions/internal/admin-releases/simulation/**").permitAll()
                 .requestMatchers("/api/v1/questions/internal/sync", "/api/v1/questions/internal/impact").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/questions/internal/*").permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .anyRequest().authenticated()
             )
