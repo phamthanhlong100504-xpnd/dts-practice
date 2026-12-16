@@ -198,7 +198,9 @@ public class ContentBuilderQuestionSyncService {
                         String eventBank = event.bankVersion() != null && !event.bankVersion().isBlank()
                                 ? event.bankVersion().trim()
                                 : CurrentQuestionBank.currentVersion();
-                        if (!"legacy-v1".equalsIgnoreCase(eventBank) && "CHAPTER_PUBLISHED".equals(event.eventType())) {
+                        if (!"legacy-v1".equalsIgnoreCase(eventBank)
+                                && "CHAPTER_PUBLISHED".equals(event.eventType())
+                                && !Boolean.FALSE.equals(event.activateBank())) {
                             CurrentQuestionBank.setCurrentVersion(eventBank);
                         }
                         jdbcTemplate.update(
@@ -213,6 +215,8 @@ public class ContentBuilderQuestionSyncService {
             }
             case "QUESTION_PUBLISHED" -> handleQuestionPublished(event);
             case "QUESTION_ARCHIVED" -> handleQuestionArchived(event);
+            case "BANK_ACTIVATED" -> handleBankActivated(event);
+            case "BANK_DELETED" -> handleBankDeleted(event);
             default -> log.debug("Ignoring unknown Content Builder sync event type: {}", event.eventType());
         }
     }
@@ -229,7 +233,8 @@ public class ContentBuilderQuestionSyncService {
                 : CurrentQuestionBank.currentVersion();
         if (event.bankVersion() != null && !event.bankVersion().isBlank()
                 && !"legacy-v1".equalsIgnoreCase(targetBank)
-                && !targetBank.equals(CurrentQuestionBank.currentVersion())) {
+                && !targetBank.equals(CurrentQuestionBank.currentVersion())
+                && !Boolean.FALSE.equals(event.activateBank())) {
             CurrentQuestionBank.setCurrentVersion(targetBank);
         }
 
@@ -304,6 +309,105 @@ public class ContentBuilderQuestionSyncService {
         questionRepository.flush();
         refreshPresetMissingFlags();
         evictCaches();
+    }
+
+    private void handleBankActivated(TheoryContentSyncEvent event) {
+        if (event.bankVersion() == null || event.bankVersion().isBlank()) {
+            return;
+        }
+        String targetBank = event.bankVersion().trim();
+        if ("legacy-v1".equalsIgnoreCase(targetBank)) {
+            return;
+        }
+        jdbcTemplate.update(
+                "UPDATE questions SET is_active = TRUE, deleted_at = NULL, updated_at = NOW() "
+                        + "WHERE bank_version = ? AND replaced_by_question_id IS NULL",
+                targetBank
+        );
+        CurrentQuestionBank.setCurrentVersion(targetBank);
+        refreshPresetMissingFlags();
+        evictCaches();
+    }
+
+    private void handleBankDeleted(TheoryContentSyncEvent event) {
+        if (event.bankVersion() == null || event.bankVersion().isBlank()) {
+            return;
+        }
+        String deletedBank = event.bankVersion().trim();
+        if (CurrentQuestionBank.DEFAULT_VERSION.equalsIgnoreCase(deletedBank)
+                || "legacy-v1".equalsIgnoreCase(deletedBank)) {
+            return;
+        }
+
+        List<Question> bankQuestions = questionRepository.findByBankVersion(deletedBank);
+        int deletedCount = 0;
+        int deactivatedCount = 0;
+        for (Question q : bankQuestions) {
+            if (hasAnyReferenceForDeletion(q.getId())) {
+                if (!Boolean.FALSE.equals(q.getIsActive())) {
+                    q.setIsActive(false);
+                    q.setDeletedAt(Instant.now());
+                    questionRepository.save(q);
+                    deactivatedCount++;
+                }
+            } else {
+                questionRepository.delete(q);
+                deletedCount++;
+            }
+        }
+        questionRepository.flush();
+
+        if (deactivatedCount == 0) {
+            jdbcTemplate.update("DELETE FROM question_bank_chapters WHERE bank_version = ?", deletedBank);
+        }
+
+        if (deletedBank.equals(CurrentQuestionBank.currentVersion())) {
+            String fallbackBank = resolveFallbackActiveBankVersion(deletedBank);
+            CurrentQuestionBank.setCurrentVersion(fallbackBank);
+        }
+        refreshPresetMissingFlags();
+        evictCaches();
+        log.info("Processed BANK_DELETED for '{}': deleted={}, deactivated={}, currentBank='{}'",
+                deletedBank, deletedCount, deactivatedCount, CurrentQuestionBank.currentVersion());
+    }
+
+    private String resolveFallbackActiveBankVersion(String excludedBank) {
+        List<String> versions = jdbcTemplate.query(
+                "SELECT bank_version FROM questions "
+                        + "WHERE is_active = TRUE AND deleted_at IS NULL AND bank_version <> 'legacy-v1' AND bank_version <> ? "
+                        + "GROUP BY bank_version "
+                        + "ORDER BY CASE WHEN COUNT(*) >= 250 THEN 0 ELSE 1 END ASC, "
+                        + "CASE WHEN bank_version = ? THEN 0 ELSE 1 END ASC, "
+                        + "MAX(updated_at) DESC LIMIT 1",
+                (rs, rowNum) -> rs.getString(1),
+                excludedBank,
+                CurrentQuestionBank.DEFAULT_VERSION
+        );
+        if (!versions.isEmpty() && versions.getFirst() != null && !versions.getFirst().isBlank()) {
+            return versions.getFirst().trim();
+        }
+        return CurrentQuestionBank.DEFAULT_VERSION;
+    }
+
+    private boolean hasAnyReferenceForDeletion(Integer questionId) {
+        if (hasAnyReference(questionId)) {
+            return true;
+        }
+        Boolean extraRef = jdbcTemplate.queryForObject("""
+                SELECT (
+                    EXISTS(SELECT 1 FROM chapter_learning_progress WHERE question_id = ?)
+                    OR EXISTS(SELECT 1 FROM chapter_last_question WHERE last_question_id = ?)
+                    OR EXISTS(SELECT 1 FROM chapter_question_bookmarks WHERE question_id = ?)
+                    OR EXISTS(SELECT 1 FROM critical_question_progress WHERE question_id = ?)
+                    OR EXISTS(SELECT 1 FROM wrong_question_progress WHERE question_id = ?)
+                    OR EXISTS(SELECT 1 FROM critical_question_session_items WHERE question_id = ?)
+                    OR EXISTS(SELECT 1 FROM wrong_question_review_session_items WHERE question_id = ?)
+                )
+                """,
+                Boolean.class,
+                questionId, questionId, questionId, questionId, questionId, questionId, questionId
+        );
+        return Boolean.TRUE.equals(extraRef);
     }
 
     private Question buildQuestionFromEvent(
