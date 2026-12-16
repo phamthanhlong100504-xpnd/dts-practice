@@ -90,7 +90,7 @@ class KafkaContentSyncAndPresetWorkflowTest {
         when(questionRepository.findByContentBuilderQuestionId(v2CbId)).thenReturn(Optional.empty());
         when(questionRepository.findByContentBuilderQuestionId(v1CbId)).thenReturn(Optional.of(v1));
         when(jdbcTemplate.queryForObject(contains("EXISTS(SELECT 1 FROM exam_answers"), eq(Boolean.class),
-                any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+                any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
         when(questionRepository.saveAndFlush(any(Question.class))).thenAnswer(inv -> {
             Question q = inv.getArgument(0);
             if (q.getId() == null) {
@@ -317,5 +317,78 @@ class KafkaContentSyncAndPresetWorkflowTest {
                 .thenReturn(List.of(archivedSummary));
         assertThrows(BusinessException.class, () -> adminService.updateDuration(archivedId, 25));
         assertThrows(BusinessException.class, () -> adminService.updateDuration(publishedId, 0));
+    }
+
+    @Test
+    void secondaryBankImportDoesNotOverrideCurrentBankAndBankDeletedRestoresDefault() {
+        CurrentQuestionBank.setCurrentVersion(BANK);
+        UUID testQId = UUID.randomUUID();
+        UUID testChId = UUID.randomUUID();
+        when(questionRepository.findByContentBuilderQuestionId(testQId)).thenReturn(Optional.empty());
+        when(questionRepository.findByBankVersionAndSourceQuestionId("dts-2026-test-30", 1)).thenReturn(Optional.empty());
+        when(questionRepository.findMaxSourceQuestionId("dts-2026-test-30")).thenReturn(0);
+        when(questionRepository.save(any(Question.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TheoryContentSyncEvent secondaryEvent = new TheoryContentSyncEvent(
+                UUID.randomUUID(),
+                "QUESTION_PUBLISHED",
+                Instant.now(),
+                testQId,
+                null,
+                testQId,
+                1,
+                "dts-2026-test-30",
+                1,
+                "SINGLE_CHOICE",
+                "Câu hỏi test",
+                List.of(
+                        new TheoryContentSyncEvent.OptionPayload("A", "Đúng", true, 0),
+                        new TheoryContentSyncEvent.OptionPayload("B", "Sai", false, 1)
+                ),
+                "A",
+                false,
+                List.of("A", "B"),
+                List.of(),
+                null,
+                null,
+                testChId,
+                1,
+                "Chương 1",
+                "PUBLISHED",
+                null,
+                false
+        );
+        syncService.handleKafkaEvent(secondaryEvent);
+        assertEquals(BANK, CurrentQuestionBank.currentVersion());
+
+        // Now simulate BANK_ACTIVATED then BANK_DELETED
+        syncService.handleKafkaEvent(new TheoryContentSyncEvent(
+                UUID.randomUUID(), "BANK_ACTIVATED", Instant.now(),
+                null, null, null, null, "dts-2026-test-30", null,
+                null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, true
+        ));
+        assertEquals("dts-2026-test-30", CurrentQuestionBank.currentVersion());
+
+        Question unreferenced = Question.builder()
+                .id(999).bankVersion("dts-2026-test-30").isActive(true).build();
+        when(questionRepository.findByBankVersion("dts-2026-test-30")).thenReturn(List.of(unreferenced));
+        lenient().when(jdbcTemplate.queryForObject(contains("EXISTS(SELECT 1 FROM exam_answers"), eq(Boolean.class),
+                any(), any(), any(), any(), any(), any(), any())).thenReturn(false);
+        lenient().when(jdbcTemplate.queryForObject(contains("EXISTS(SELECT 1 FROM chapter_learning_progress"), eq(Boolean.class),
+                any(), any(), any(), any(), any(), any(), any())).thenReturn(false);
+        when(jdbcTemplate.query(contains("SELECT bank_version FROM questions"), any(RowMapper.class),
+                eq("dts-2026-test-30"), eq(BANK))).thenReturn(List.of(BANK));
+
+        syncService.handleKafkaEvent(new TheoryContentSyncEvent(
+                UUID.randomUUID(), "BANK_DELETED", Instant.now(),
+                null, null, null, null, "dts-2026-test-30", null,
+                null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, false
+        ));
+
+        verify(questionRepository).delete(unreferenced);
+        verify(jdbcTemplate).update("DELETE FROM question_bank_chapters WHERE bank_version = ?", "dts-2026-test-30");
+        assertEquals(BANK, CurrentQuestionBank.currentVersion());
     }
 }
