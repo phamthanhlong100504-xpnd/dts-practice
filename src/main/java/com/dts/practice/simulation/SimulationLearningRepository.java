@@ -1,7 +1,9 @@
 package com.dts.practice.simulation;
 
+import com.dts.practice.client.ProgressSyncClient;
+import com.dts.practice.client.SimulationProgressItemDto;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import java.sql.ResultSet;
@@ -12,10 +14,28 @@ import java.util.*;
 import static com.dts.practice.simulation.SimulationLearningModel.*;
 
 @Repository
-@RequiredArgsConstructor
 public class SimulationLearningRepository {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final ProgressSyncClient progressSyncClient;
+    private final SimulationProgressSyncService progressSyncService;
+
+    @Autowired
+    public SimulationLearningRepository(
+            JdbcTemplate jdbc,
+            ObjectMapper json,
+            @org.springframework.lang.Nullable ProgressSyncClient progressSyncClient,
+            @org.springframework.lang.Nullable SimulationProgressSyncService progressSyncService
+    ) {
+        this.jdbc = jdbc;
+        this.json = json;
+        this.progressSyncClient = progressSyncClient;
+        this.progressSyncService = progressSyncService;
+    }
+
+    public SimulationLearningRepository(JdbcTemplate jdbc, ObjectMapper json) {
+        this(jdbc, json, null, null);
+    }
     void eventLock(UUID user,UUID event) {jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,31))",user+":"+event);}
     record Receipt(UUID attemptId,String kind,String digest) {}
     Optional<Receipt> receipt(UUID user,UUID event) {
@@ -52,6 +72,17 @@ public class SimulationLearningRepository {
                 r.score,time(r.completed),r.reason,time(r.updated),r.user,r.id);
     }
     Map<UUID,Stats> stats(UUID user,String bank) {
+        if (progressSyncService != null && progressSyncClient != null
+                && progressSyncService.isReadFromProgressEnabled(user, bank)) {
+            Optional<List<SimulationProgressItemDto>> remote = progressSyncClient.getSimulationProgress(user, bank);
+            if (remote.isPresent()) {
+                var projected = new HashMap<UUID, Stats>();
+                for (SimulationProgressItemDto item : remote.get()) {
+                    projected.put(item.scenarioId(), new Stats(item.completedAttemptCount(), item.bestScore(), item.bookmarked()));
+                }
+                return projected;
+            }
+        }
         var result=new HashMap<UUID,Stats>();
         jdbc.query("SELECT scenario_id,count(*) AS total,max(score) AS best FROM simulation_attempts WHERE user_id=? AND bank_version=? AND status='COMPLETED' GROUP BY scenario_id",
                 (org.springframework.jdbc.core.RowCallbackHandler) r->result.put(r.getObject(1,UUID.class),new Stats(r.getInt(2),r.getInt(3),false)),user,bank);

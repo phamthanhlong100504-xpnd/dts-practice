@@ -59,6 +59,10 @@ simulation:
   performance:
     enabled: false
     poll-ms: 500
+  progress-sync:
+    enabled: ${SIMULATION_PROGRESS_SYNC_ENABLED:true}
+    read-from-progress: ${SIMULATION_PROGRESS_READ_FROM_PROGRESS:true}
+    reconcile-ms: ${SIMULATION_PROGRESS_RECONCILE_MS:60000}
 
 eureka:
   client:

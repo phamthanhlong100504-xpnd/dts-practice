@@ -21,23 +21,32 @@ public class SimulationLearningService {
     private final SimulationPlaybackClient playback;
     private final SimulationLearningClock clock;
     private final com.dts.practice.service.LearningProgressEventPublisher learningProgressPublisher;
+    private final SimulationProgressSyncService progressSyncService;
     @Value("${simulation.learning-enabled:true}") private boolean enabled=true;
 
     @Autowired
     public SimulationLearningService(SimulationAccess access, SimulationBankClient banks, SimulationLearningRepository repo,
                                      SimulationPlaybackClient playback, SimulationLearningClock clock,
-                                     com.dts.practice.service.LearningProgressEventPublisher learningProgressPublisher) {
+                                     com.dts.practice.service.LearningProgressEventPublisher learningProgressPublisher,
+                                     @org.springframework.lang.Nullable SimulationProgressSyncService progressSyncService) {
         this.access = access;
         this.banks = banks;
         this.repo = repo;
         this.playback = playback;
         this.clock = clock;
         this.learningProgressPublisher = learningProgressPublisher;
+        this.progressSyncService = progressSyncService;
+    }
+
+    public SimulationLearningService(SimulationAccess access, SimulationBankClient banks, SimulationLearningRepository repo,
+                                     SimulationPlaybackClient playback, SimulationLearningClock clock,
+                                     com.dts.practice.service.LearningProgressEventPublisher learningProgressPublisher) {
+        this(access, banks, repo, playback, clock, learningProgressPublisher, null);
     }
 
     public SimulationLearningService(SimulationAccess access, SimulationBankClient banks, SimulationLearningRepository repo,
                                      SimulationPlaybackClient playback, SimulationLearningClock clock) {
-        this(access, banks, repo, playback, clock, null);
+        this(access, banks, repo, playback, clock, null, null);
     }
 
     @Transactional
@@ -109,6 +118,9 @@ public class SimulationLearningService {
                 throw conflict("SIMULATION_VIDEO_NOT_FINISHED","Video playback has not reached its end");
             r.lastMs=request.mediaTimeMs();r.lastObserved=now;r.status="COMPLETED";r.score=score(r.snapshot.scoringTimeline(),r.responseMs);r.completed=now;
             repo.cursorComplete(r,now);
+            if(progressSyncService!=null) {
+                progressSyncService.syncAttemptCompletedAfterCommit(r, now);
+            }
         });
     }
     @Transactional
@@ -133,9 +145,13 @@ public class SimulationLearningService {
     }
     @Transactional
     public Map<String,Object> bookmark(UUID scenario,Bookmark request) {
-        var actor=learn();SimulationLicensePolicy.require(request.licenseClass());var bank=banks.load(request.bankVersion());SimulationBank.scenario(bank,id(scenario));
+        var actor=learn();String license=SimulationLicensePolicy.require(request.licenseClass());var bank=banks.load(request.bankVersion());var matched=SimulationBank.scenario(bank,id(scenario));
         if(request.bookmarked()==null)throw SimulationFailure.invalid("bookmarked is required");
-        repo.bookmark(actor.userId(),bank.bankVersion(),scenario,request.bookmarked(),clock.now());
+        var now=clock.now();
+        repo.bookmark(actor.userId(),bank.bankVersion(),scenario,request.bookmarked(),now);
+        if(progressSyncService!=null) {
+            progressSyncService.syncBookmarkChangedAfterCommit(actor.userId(),license,bank,matched,request.bookmarked(),now);
+        }
         return Map.of("scenarioId",scenario,"bankVersion",bank.bankVersion(),"bookmarked",request.bookmarked());
     }
     @Transactional
