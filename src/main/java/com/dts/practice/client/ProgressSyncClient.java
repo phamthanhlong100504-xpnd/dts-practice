@@ -152,4 +152,61 @@ public class ProgressSyncClient {
             log.warn("Non-fatal: could not sync question progress to dts-progress: {}", ex.getMessage());
         }
     }
+
+    public boolean pushSimulationProgress(Map<String, Object> payload) {
+        if (progressClient == null) return false;
+        try {
+            progressClient.post()
+                    .uri("/internal/v1/practice/simulation-progress")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("X-DTS-Internal-Key", internalKey)
+                    .body(payload)
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (Exception ex) {
+            log.warn("Could not push simulation progress to dts-progress: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    public boolean pushSimulationBackfill(List<Map<String, Object>> items) {
+        if (progressClient == null) return false;
+        if (items == null || items.isEmpty()) return true;
+        try {
+            progressClient.post()
+                    .uri("/internal/v1/practice/simulation-progress/backfill")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("X-DTS-Internal-Key", internalKey)
+                    .body(Map.of("items", items))
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (Exception ex) {
+            log.warn("Could not backfill {} simulation progress items to dts-progress: {}", items.size(), ex.getMessage());
+            return false;
+        }
+    }
+
+    public Optional<List<SimulationProgressItemDto>> getSimulationProgress(UUID userId, String bankVersion) {
+        if (progressClient == null || userId == null || bankVersion == null || bankVersion.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            ApiResponseDto<List<SimulationProgressItemDto>> response = progressClient.get()
+                    .uri("/internal/v1/practice/users/{userId}/simulations/progress?bankVersion={bankVersion}",
+                            userId, bankVersion.trim())
+                    .header("X-DTS-Internal-Key", internalKey)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<ApiResponseDto<List<SimulationProgressItemDto>>>() {});
+            if (response == null || !response.success() || response.data() == null) {
+                return Optional.empty();
+            }
+            return Optional.of(response.data());
+        } catch (Exception ex) {
+            log.warn("Could not fetch simulation progress from dts-progress for user {} bank {}: {}",
+                    userId, bankVersion, ex.getMessage());
+            return Optional.empty();
+        }
+    }
 }

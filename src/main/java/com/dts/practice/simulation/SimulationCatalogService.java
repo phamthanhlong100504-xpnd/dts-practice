@@ -13,7 +13,12 @@ public class SimulationCatalogService {
     private final SimulationThumbnailClient thumbnails;
 
     public Catalog catalog(String license) {
-        var actor=access.read(false);String code=SimulationLicensePolicy.require(license);var bank=banks.current();
+        return catalog(license, null);
+    }
+
+    public Catalog catalog(String license, String bankVersion) {
+        var actor=access.read(false);String code=SimulationLicensePolicy.require(license);
+        var bank=(bankVersion==null || bankVersion.isBlank()) ? banks.current() : banks.load(bankVersion);
         return new Catalog(actor.userId(),code,bank.bankVersion(),bank.scoringVersion(),bank.manifestSha256(),true,120,
                 bank.chapters().stream().map(c -> new SimulationBank.Chapter(c.chapterId(), bank.chapterName(c), c.totalScenarios())).toList(),
                 bank.scenarios().stream().map(s->new Scenario(s.scenarioId(),s.scenarioNumber(),s.chapterId(),bank.displayTitle(s),s.durationMs())).toList());

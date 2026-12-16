@@ -126,6 +126,10 @@ simulation:
     session-timeout-hours: ${SIMULATION_EXAM_SESSION_TIMEOUT_HOURS:2}
   performance:
     enabled: false
+  progress-sync:
+    enabled: ${SIMULATION_PROGRESS_SYNC_ENABLED:true}
+    read-from-progress: ${SIMULATION_PROGRESS_READ_FROM_PROGRESS:true}
+    reconcile-ms: ${SIMULATION_PROGRESS_RECONCILE_MS:60000}
 
 springdoc:
   api-docs:

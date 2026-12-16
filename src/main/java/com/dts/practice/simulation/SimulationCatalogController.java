@@ -21,8 +21,10 @@ public class SimulationCatalogController {
     @GetMapping("/catalog")
     @PreAuthorize("hasAuthority('PERM_simulations:read')")
     @Operation(summary="Read the published six-chapter simulation catalogue without learning progress or scoring hints")
-    public ResponseEntity<ApiResponse<SimulationCatalogService.Catalog>> catalog(@RequestParam(required=false) String licenseClass) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(service.catalog(licenseClass)));
+    public ResponseEntity<ApiResponse<SimulationCatalogService.Catalog>> catalog(
+            @RequestParam(required=false) String licenseClass,
+            @RequestParam(required=false) String bankVersion) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(service.catalog(licenseClass, bankVersion)));
     }
     @GetMapping("/scenarios/{scenarioId}/thumbnail")
     @PreAuthorize("hasAuthority('PERM_simulations:read') and hasAuthority('PERM_media:read')")
