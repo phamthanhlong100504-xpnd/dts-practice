@@ -39,6 +39,7 @@ class InternalQuestionLookupControllerTest {
                 .options("[{\"label\":\"A\",\"text\":\"Đèn pha\"}]")
                 .correctAnswer("A")
                 .isCritical(false)
+                .imageUrl("https://cdn.dts.test/q867.webp")
                 .isActive(true)
                 .build();
 
@@ -50,6 +51,7 @@ class InternalQuestionLookupControllerTest {
         assertTrue(response.success());
         assertEquals(867, response.data().questionId());
         assertEquals("dts-2026-600-v1", response.data().bankVersion());
+        assertEquals("https://cdn.dts.test/q867.webp", response.data().imageUrl());
         assertEquals(1, response.data().options().size());
     }
 }

@@ -74,7 +74,8 @@ public class InternalQuestionLookupController {
                 parsedOptions,
                 question.getCorrectAnswer(),
                 Boolean.TRUE.equals(question.getIsCritical()),
-                question.getExplanation()
+                question.getExplanation(),
+                question.getImageUrl()
         ));
     }
 
@@ -97,6 +98,7 @@ public class InternalQuestionLookupController {
             List<Map<String, Object>> options,
             String correctAnswer,
             Boolean isCritical,
-            String explanation
+            String explanation,
+            String imageUrl
     ) {}
 }
