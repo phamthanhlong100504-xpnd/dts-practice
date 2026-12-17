@@ -7,9 +7,18 @@ package com.dts.practice.service;
  * This class deliberately does not activate or select any bank.
  */
 public final class TheoryBankScoringPolicy {
+    static final String MODERN_BANK = "dts-2026-600-v1";
+    static final int LEGACY_REQUIRED_CORRECT = 21;
+
     private TheoryBankScoringPolicy() {}
 
     public static boolean usesModernExamMatrix(String sessionBankVersion) {
-        return "dts-2026-600-v1".equals(sessionBankVersion);
+        return MODERN_BANK.equals(sessionBankVersion);
+    }
+
+    public static int requiredCorrect(String sessionBankVersion, String licenseClass) {
+        return usesModernExamMatrix(sessionBankVersion)
+                ? ExamMatrix.forClass(licenseClass).requiredCorrect()
+                : LEGACY_REQUIRED_CORRECT;
     }
 }

@@ -1,5 +1,6 @@
 package com.dts.practice.result;
 
+import com.dts.practice.service.TheoryExamOutcomeQuery;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,12 +30,8 @@ public class ResultAdminService {
                 e.user_id,
                 CASE WHEN e.preset_exam_set_id IS NOT NULL THEN 'PRESET_EXAM' ELSE 'RANDOM_EXAM' END AS activity_type,
                 e.completed_at,
-                CASE WHEN (COALESCE(e.correct_count, 0) >= CASE e.exam_type
-                    WHEN 'A1' THEN 21 WHEN 'A' THEN 23 WHEN 'B' THEN 27 WHEN 'C1' THEN 32 WHEN 'C' THEN 36 ELSE 41 END
-                    AND NOT EXISTS (
-                        SELECT 1 FROM exam_answers ea
-                        WHERE ea.exam_id = e.id AND ea.question_id = e.critical_question_id AND COALESCE(ea.is_correct, FALSE) = FALSE
-                    )) THEN 'PASSED' ELSE 'FAILED' END AS result,
+                CASE WHEN """ + TheoryExamOutcomeQuery.PASSED_SQL + """
+                     THEN 'PASSED' ELSE 'FAILED' END AS result,
                 ROUND(COALESCE(e.correct_count, 0)::numeric * 100 / NULLIF(e.total_questions, 0), 5) AS normalized_score,
                 'THEORY'::text AS module
             FROM exams e

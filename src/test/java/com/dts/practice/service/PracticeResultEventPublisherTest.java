@@ -15,6 +15,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.core.KafkaTemplate;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -34,6 +36,9 @@ class PracticeResultEventPublisherTest {
     @Mock
     private KafkaTemplate<String, String> kafkaTemplate;
 
+    @Mock
+    private TheoryExamOutcomeQuery outcomes;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private PracticeResultEventPublisher publisher;
@@ -45,6 +50,7 @@ class PracticeResultEventPublisherTest {
                 presetExamSetRepository,
                 kafkaTemplate,
                 objectMapper,
+                outcomes,
                 "learning-results"
         );
     }
@@ -156,5 +162,38 @@ class PracticeResultEventPublisherTest {
                 .thenThrow(new RuntimeException("Kafka timeout"));
 
         assertDoesNotThrow(() -> publisher.publishExamResult(exam, true));
+    }
+
+    @Test
+    void backfillUsesPersistedOutcomesEvenWhenPercentageSuggestsOtherwise() throws Exception {
+        Exam below = finished("B", 26, 30, 87, ExamStatus.COMPLETED);
+        Exam critical = finished("B1", 24, 25, 96, ExamStatus.TIMEOUT);
+        Exam pass = finished("B1", 23, 25, 92, ExamStatus.COMPLETED);
+        Exam missing = finished("B", 30, 30, 100, ExamStatus.COMPLETED);
+        List<Exam> exams = List.of(below, critical, pass, missing);
+        when(examRepository.findByStatusInAndCompletedAtAfterOrderByCompletedAtAsc(
+                eq(List.of(ExamStatus.COMPLETED, ExamStatus.TIMEOUT)), any(Instant.class)))
+                .thenReturn(exams);
+        when(outcomes.forExams(exams.stream().map(Exam::getId).toList()))
+                .thenReturn(Map.of(below.getId(), false, critical.getId(), false, pass.getId(), true));
+
+        publisher.backfillRecentCompletedExams();
+
+        ArgumentCaptor<String> messages = ArgumentCaptor.forClass(String.class);
+        verify(kafkaTemplate, times(3)).send(eq("learning-results"), anyString(), messages.capture());
+        var expected = Map.of(below.getId(), "FAILED", critical.getId(), "FAILED", pass.getId(), "PASSED");
+        var actual = new java.util.HashMap<UUID, String>();
+        for (String body : messages.getAllValues()) {
+            var event = objectMapper.readTree(body);
+            actual.put(UUID.fromString(event.get("sourceId").asText()), event.get("result").asText());
+        }
+        assertEquals(expected, actual);
+        verify(examRepository, never()).save(missing);
+    }
+
+    private Exam finished(String license, int correct, int total, int score, ExamStatus status) {
+        return Exam.builder().id(UUID.randomUUID()).userId(UUID.randomUUID())
+                .bankVersion("dts-2026-600-v1").examType(license).status(status)
+                .correctCount(correct).totalQuestions(total).score(score).completedAt(Instant.now()).build();
     }
 }

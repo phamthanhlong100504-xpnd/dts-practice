@@ -43,7 +43,6 @@ import java.util.stream.Collectors;
 public class ExamService {
     private static final String ACTIVE_INDEX =
             "uq_exams_one_active_per_user_license";
-    private static final int LEGACY_REQUIRED_CORRECT = 21;
     private static final int LEADERBOARD_TOP_N = 20;
     private static final int LEADERBOARD_WINDOW = 500;
     private static final int MAX_TAB_SWITCHES = 3;
@@ -1085,7 +1084,7 @@ public class ExamService {
             return passed(exam, answers, Map.of());
         }
 
-        if (exam.getCorrectCount() < LEGACY_REQUIRED_CORRECT) {
+        if (exam.getCorrectCount() < TheoryBankScoringPolicy.LEGACY_REQUIRED_CORRECT) {
             return false;
         }
 
@@ -1309,12 +1308,8 @@ public class ExamService {
             List<ExamAnswer> answers,
             Map<Integer, Question> byId
     ) {
-        int required =
-                TheoryBankScoringPolicy.usesModernExamMatrix(exam.getBankVersion())
-                        ? ExamMatrix.forClass(
-                                exam.getExamType()
-                        ).requiredCorrect()
-                        : LEGACY_REQUIRED_CORRECT;
+        int required = TheoryBankScoringPolicy.requiredCorrect(
+                exam.getBankVersion(), exam.getExamType());
 
         return exam.getCorrectCount() != null
                 && exam.getCorrectCount() >= required

@@ -32,6 +32,7 @@ public class PracticeResultEventPublisher {
     private final PresetExamSetRepository presetExamSetRepository;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
+    private final TheoryExamOutcomeQuery outcomes;
     private final String topic;
 
     public PracticeResultEventPublisher(
@@ -39,12 +40,14 @@ public class PracticeResultEventPublisher {
             PresetExamSetRepository presetExamSetRepository,
             @Qualifier("practiceResultKafkaTemplate") KafkaTemplate<String, String> kafkaTemplate,
             ObjectMapper objectMapper,
+            TheoryExamOutcomeQuery outcomes,
             @Value("${exam.result-outbox.topic:learning-results}") String topic
     ) {
         this.examRepository = examRepository;
         this.presetExamSetRepository = presetExamSetRepository;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
+        this.outcomes = outcomes;
         this.topic = topic;
     }
 
@@ -201,8 +204,13 @@ public class PracticeResultEventPublisher {
                 return;
             }
             log.info("Checking {} recent completed exams for result synchronization", recent.size());
+            Map<UUID, Boolean> results = outcomes.forExams(recent.stream().map(Exam::getId).toList());
             for (Exam exam : recent) {
-                boolean passed = exam.getScore() != null && exam.getScore() >= 80;
+                Boolean passed = results.get(exam.getId());
+                if (passed == null) {
+                    log.warn("Skipping backfill without a scoring result for examId={}", exam.getId());
+                    continue;
+                }
                 publishExamResult(exam, passed);
             }
         } catch (Exception e) {
