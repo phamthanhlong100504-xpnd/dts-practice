@@ -1,6 +1,7 @@
 package com.dts.practice.result;
 
 import com.dts.practice.exception.BusinessException;
+import com.dts.practice.service.TheoryExamOutcomeQuery;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -16,22 +17,6 @@ import java.util.*;
 @Service
 @Transactional(readOnly = true)
 public class ResultReadService {
-
-    private static final String THEORY_PASSED_SQL = """
-            (COALESCE(e.correct_count, 0) >= CASE e.exam_type
-                WHEN 'A1' THEN 21
-                WHEN 'A' THEN 23
-                WHEN 'B' THEN 27
-                WHEN 'C1' THEN 32
-                WHEN 'C' THEN 36
-                ELSE 41
-            END AND NOT EXISTS (
-                SELECT 1 FROM exam_answers ea
-                WHERE ea.exam_id = e.id
-                  AND ea.question_id = e.critical_question_id
-                  AND COALESCE(ea.is_correct, FALSE) = FALSE
-            ))
-            """;
 
     private static final String THEORY_FACTS_SQL = """
             SELECT
@@ -50,7 +35,7 @@ public class ResultReadService {
                 COALESCE(e.correct_count, 0)::numeric AS source_score,
                 e.total_questions::numeric AS source_max_score,
                 ROUND(COALESCE(e.correct_count, 0)::numeric * 100.0 / NULLIF(e.total_questions, 0), 2) AS normalized_score,
-                CASE WHEN """ + THEORY_PASSED_SQL + """
+                CASE WHEN """ + TheoryExamOutcomeQuery.PASSED_SQL + """
                      THEN 'PASSED' ELSE 'FAILED' END AS result,
                 e.started_at,
                 e.completed_at,
