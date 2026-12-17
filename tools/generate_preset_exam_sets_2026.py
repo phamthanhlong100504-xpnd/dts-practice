@@ -1,4 +1,4 @@
-"""Generate fixed exam sets from the 2026 source bank.
+"""Repair fixed 2026 exam sets in place from their frozen pre-2262 order.
 
 Default: dry run. --write creates a manifest; neither mode writes database.
 """
@@ -13,28 +13,59 @@ from pathlib import Path
 BANK = "dts-2026-600-v1"
 SET_COUNT = 20
 
-MOTOR = {1: 8, 2: 1, 3: 1, 5: 8, 6: 6}
-
-MATRIX = {
-    "A1": (25, 19, 21, MOTOR),
-    "A": (25, 19, 23, MOTOR),
-    "B1": (25, 19, 23, MOTOR),
-    "B": (30, 20, 27, {1: 8, 2: 1, 3: 1, 4: 1, 5: 10, 6: 8}),
-    "C1": (35, 22, 32, {1: 10, 2: 1, 3: 2, 4: 1, 5: 11, 6: 9}),
-    "C": (40, 24, 36, {1: 11, 2: 1, 3: 2, 4: 1, 5: 13, 6: 11}),
+POLICY_PATH = Path(__file__).resolve().parent.parent / "src/main/resources/exam-matrix-policy.json"
+POLICY_ID = "CSGT_2262_2025_600_V1"
+EXPECTED_CLASSES = {
+    "A1", "A", "B1", "B", "C1", "C", "D1", "D2", "D",
+    "BE", "C1E", "CE", "D1E", "D2E", "DE",
 }
-
-LARGE = (45, 26, 41, {1: 12, 2: 1, 3: 2, 4: 2, 5: 14, 6: 13})
-
-for license_class in (
-    "D1", "D2", "D", "BE", "C1E", "CE", "D1E", "D2E", "DE"
-):
-    MATRIX[license_class] = LARGE
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def load_matrix(policy):
+    require(policy.get("id") == POLICY_ID and policy.get("bankVersion") == BANK,
+            "Sai chính sách ma trận hoặc ngân hàng câu hỏi")
+    matrix = {}
+    for profile in policy["profiles"]:
+        total = profile["totalQuestions"]
+        minutes = profile["durationMinutes"]
+        passing = profile["passingCorrectAnswers"]
+        require(profile["criticalQuestionCount"] == 1, "Mỗi đề cần đúng một câu điểm liệt")
+        require(type(total) is int and type(minutes) is int and type(passing) is int
+                and 0 < passing <= total and minutes > 0, "Thông số thi không hợp lệ")
+        quotas = {}
+        seen = set()
+        for topic in profile["topics"]:
+            group = tuple(topic["sourceChapterIds"])
+            count = topic["questionCount"]
+            require(bool(group) and all(type(ch) is int and 1 <= ch <= 6 for ch in group)
+                    and len(set(group)) == len(group) and not seen.intersection(group)
+                    and type(count) is int and count > 0, "Nhóm chương không hợp lệ")
+            quotas[group] = count
+            seen.update(group)
+        require(1 + sum(quotas.values()) == total, "Tổng quota không khớp")
+        for license_class in profile["licenseClasses"]:
+            require(license_class not in matrix, f"Trùng hạng {license_class}")
+            matrix[license_class] = (total, minutes, passing, quotas.copy())
+    require(set(matrix) == EXPECTED_CLASSES, "Chính sách phải đủ 15 hạng")
+    return matrix
+
+
+POLICY = json.loads(POLICY_PATH.read_text(encoding="utf-8-sig"))
+MATRIX = load_matrix(POLICY)
+
+
+def ordinary_group_counts(chapters, quotas):
+    groups = {chapter: group for group in quotas for chapter in group}
+    counts = Counter()
+    for chapter in chapters:
+        require(chapter in groups, f"Chương {chapter} ngoài ma trận")
+        counts[groups[chapter]] += 1
+    return dict(counts)
 
 
 def canonical_sha256(value):
@@ -72,6 +103,44 @@ def choose(pool, count, usage, *seed):
         usage[question_id] += 1
 
     return selected
+
+
+# The immutable baseline contains ordered source IDs only, keyed by class and code.
+# It is not a publication file. Never feed the output of a previous run back as input.
+BASELINE_FILE = Path(__file__).with_name("preset_order_before_2262.json")
+BASELINE_SHA256 = "e1e104e9b6119ea241924a2908b335f8a9f53c6acbd9eb2a96236a1e061a7b15"
+ORIGINAL_SETS_SHA256 = "2a88c2f55293b5aa3d89fccae190fa847ae8b5be608c6fa6552b0ef7ef18e430"
+
+
+def load_baseline():
+    baseline = json.loads(BASELINE_FILE.read_text(encoding="utf-8-sig"))
+    require(canonical_sha256(baseline) == BASELINE_SHA256,
+            "Danh sách gốc trước 2262 đã thay đổi")
+    return baseline
+
+
+def rebalance(original, ordinary, quotas, critical_id, by_id, usage, license_class, code):
+    """Keep each retained question in place. Only surplus slots may be replaced."""
+    result = list(original)
+    slots, additions = [], []
+    for group, quota in quotas.items():
+        indices = [i for i, q in enumerate(original)
+                   if q != critical_id and by_id[q]["chapter_id"] in group]
+        excess = len(indices) - quota
+        if excess > 0:
+            # Retain rare questions. Break ties deterministically within the set.
+            indices.sort(key=lambda i: (-usage[original[i]],
+                                        rank(license_class, code, "remove", original[i])))
+            for i in indices[:excess]:
+                slots.append(i)
+                usage[original[i]] -= 1
+        elif excess < 0:
+            pool = [q for q in ordinary[group] if q not in original]
+            additions.extend(choose(pool, -excess, usage, license_class, code, "add", group[0]))
+    require(len(slots) == len(additions), f"{license_class}-{code}: sai số vị trí cần thay")
+    for index, question_id in zip(sorted(slots), additions):
+        result[index] = question_id
+    return result
 
 
 def generate(source_dir):
@@ -129,6 +198,7 @@ def generate(source_dir):
         "B1": 30,
     }
 
+    baseline = load_baseline()
     all_sets = []
 
     for license_class, (
@@ -173,68 +243,47 @@ def generate(source_dir):
         )
 
         ordinary = {
-            chapter: sorted(
+            group: sorted(
                 question_id
                 for question_id in eligible - critical
-                if by_id[question_id]["chapter_id"] == chapter
+                if by_id[question_id]["chapter_id"] in group
             )
-            for chapter in quotas
+            for group in quotas
         }
 
-        for chapter, quota in quotas.items():
+        for group, quota in quotas.items():
             require(
-                len(ordinary[chapter]) >= quota,
-                f"Hạng {license_class}, chương {chapter} "
+                len(ordinary[group]) >= quota,
+                f"Hạng {license_class}, nhóm chương {group} "
                 "thiếu câu thường",
             )
 
-        usage = Counter()
+        prior = baseline[license_class]
+        require(set(prior) == {f"{n:02d}" for n in range(1, SET_COUNT + 1)},
+                f"Hạng {license_class} thiếu mã đề gốc")
+        usage = Counter(q for ids in prior.values() for q in ids)
         class_sets = []
 
         for number in range(1, SET_COUNT + 1):
-            critical_id = choose(
-                sorted(critical),
-                1,
-                usage,
-                license_class,
-                number,
-                "critical",
-            )[0]
+            code = f"{number:02d}"
+            original = prior[code]
+            require(len(original) == len(set(original)) == total
+                    and set(original) <= eligible and len(set(original) & critical) == 1,
+                    f"{license_class}-{code}: đề gốc không hợp lệ với ngân hàng này")
+            critical_id, = set(original) & critical
+            chosen = rebalance(original, ordinary, quotas, critical_id, by_id, usage,
+                               license_class, code)
+            changed = sum(a != b for a, b in zip(original, chosen))
+            expected = {25: 0, 30: 1, 35: 1, 40: 1, 45: 3}[total]
+            require(changed == expected and len(set(chosen)) == total
+                    and set(chosen) <= eligible and set(chosen) & critical == {critical_id}
+                    and chosen.index(critical_id) == original.index(critical_id),
+                    f"{license_class}-{code}: thay đổi vượt phạm vi 2262")
 
-            chosen = [critical_id]
-
-            for chapter in sorted(quotas):
-                chosen.extend(
-                    choose(
-                        ordinary[chapter],
-                        quotas[chapter],
-                        usage,
-                        license_class,
-                        number,
-                        "chapter",
-                        chapter,
-                    )
-                )
-
-            require(
-                len(chosen) == len(set(chosen)) == total,
-                f"Đề {license_class}-{number:02d} "
-                "bị trùng hoặc thiếu câu",
-            )
-
-            chosen.sort(
-                key=lambda question_id: rank(
-                    license_class,
-                    number,
-                    "order",
-                    question_id,
-                )
-            )
-
-            ordinary_count = Counter(
-                by_id[question_id]["chapter_id"]
-                for question_id in chosen
-                if question_id != critical_id
+            ordinary_count = ordinary_group_counts(
+                (by_id[question_id]["chapter_id"] for question_id in chosen
+                 if question_id != critical_id),
+                quotas,
             )
 
             require(
@@ -295,7 +344,9 @@ def generate(source_dir):
     return {
         "schemaVersion": 1,
         "bankVersion": BANK,
-        "generationMethod": "balanced-hash-v1",
+        "generationMethod": "preserve-order-2262-v1",
+        "matrixPolicyVersion": POLICY_ID,
+        "matrixPolicySha256": canonical_sha256(POLICY),
         "questionsSha256": canonical_sha256(questions),
         "criticalRulesSha256": canonical_sha256(rules),
         "sets": all_sets,

@@ -123,19 +123,24 @@ public class ExamService {
 
         for (Map.Entry<Integer, Integer> quota
                 : rule.ordinaryByChapter().entrySet()) {
-            List<Question> ordinary =
-                    questionRepository.findRandomExamOrdinary(
+            List<Integer> chapters = rule.chaptersFor(quota.getKey());
+            List<Question> ordinary = chapters.size() == 1
+                    ? questionRepository.findRandomExamOrdinary(
                             CurrentQuestionBank.currentVersion(),
                             licenseClass,
-                            quota.getKey(),
-                            quota.getValue()
-                    );
+                            chapters.get(0),
+                            quota.getValue())
+                    : questionRepository.findRandomExamOrdinaryInChapters(
+                            CurrentQuestionBank.currentVersion(),
+                            licenseClass,
+                            chapters,
+                            quota.getValue());
 
             if (ordinary.size() != quota.getValue()) {
                 throw BusinessException.conflict(
                         "Bộ câu hỏi hạng " + licenseClass
                                 + " thiếu câu thường ở chương "
-                                + quota.getKey()
+                                + chapters
                 );
             }
 

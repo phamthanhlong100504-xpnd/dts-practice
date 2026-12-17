@@ -331,6 +331,9 @@ public class AdminPresetService {
     @Transactional
     public Detail pickRandom(UUID id, PickRandomRequest request, UUID actor) {
         Summary old = lockDraft(id);
+        if (request != null && Boolean.TRUE.equals(request.standardMatrix())) {
+            return pickByStandardMatrix(old, request);
+        }
         if (request == null || request.chapters() == null || request.chapters().isEmpty()) {
             throw BusinessException.badRequest("Vui lòng chọn ít nhất 1 chương và số lượng câu hỏi.");
         }
@@ -399,6 +402,71 @@ public class AdminPresetService {
         }
         replaceDraftQuestionEntries(id, new ArrayList<>(picked));
         return detail(id);
+    }
+
+    /**
+     * Standard structure: one license-specific critical question and the
+     * ordinary quotas from ExamMatrix, including pooled source chapters.
+     * Only replaces an existing draft after every quota can be satisfied.
+     */
+    private Detail pickByStandardMatrix(Summary draft, PickRandomRequest request) {
+        if (Boolean.FALSE.equals(request.replaceExisting())
+                || (request.chapters() != null && !request.chapters().isEmpty())) {
+            throw BusinessException.badRequest("Bốc đề chuẩn phải thay thế toàn bộ danh sách, không kèm chỉ tiêu tùy chỉnh.");
+        }
+        String bank = CurrentQuestionBank.currentVersion();
+        if (!CurrentQuestionBank.DEFAULT_VERSION.equals(bank)
+                || !bank.equals(draft.bankVersion())) {
+            throw BusinessException.conflict("Chưa có ma trận chuẩn cho ngân hàng câu hỏi này.");
+        }
+        String license = draft.licenseClass();
+        ExamMatrix.Rule rule = ExamMatrix.forClass(license);
+        if (request.durationMinutes() != null && request.durationMinutes() != rule.durationMinutes()) {
+            throw BusinessException.badRequest("Thời gian đề chuẩn phải là " + rule.durationMinutes() + " phút.");
+        }
+
+        List<Integer> critical = jdbc.queryForList(
+                "SELECT id FROM questions WHERE bank_version = ? AND is_active = TRUE AND deleted_at IS NULL "
+                        + "AND jsonb_exists(applicable_licenses, ?) AND is_critical = TRUE "
+                        + "AND jsonb_exists(COALESCE(critical_licenses, '[]'::jsonb), ?) "
+                        + "ORDER BY RANDOM() LIMIT 1 FOR SHARE",
+                Integer.class, bank, license, license
+        );
+        if (critical.size() != 1) {
+            throw BusinessException.conflict("Ngân hàng thiếu câu điểm liệt cho hạng " + license + ".");
+        }
+
+        List<Integer> selected = new ArrayList<>(critical);
+        for (var quota : rule.ordinaryByChapter().entrySet()) {
+            List<Integer> chapters = rule.chaptersFor(quota.getKey());
+            String placeholders = String.join(",", Collections.nCopies(chapters.size(), "?"));
+            List<Object> args = new ArrayList<>();
+            args.add(bank);
+            args.add(license);
+            args.add(license);
+            args.addAll(chapters);
+            args.add(quota.getValue());
+            List<Integer> ordinary = jdbc.queryForList(
+                    "SELECT id FROM questions WHERE bank_version = ? AND is_active = TRUE AND deleted_at IS NULL "
+                            + "AND jsonb_exists(applicable_licenses, ?) "
+                            + "AND NOT jsonb_exists(COALESCE(critical_licenses, '[]'::jsonb), ?) "
+                            + "AND chapter IN (" + placeholders + ") ORDER BY RANDOM() LIMIT ? FOR SHARE",
+                    Integer.class, args.toArray()
+            );
+            if (ordinary.size() != quota.getValue()) {
+                throw BusinessException.conflict("Hạng " + license + " thiếu câu thường ở nhóm chương " + chapters + ".");
+            }
+            selected.addAll(ordinary);
+        }
+        if (selected.size() != rule.totalQuestions() || new HashSet<>(selected).size() != selected.size()) {
+            throw BusinessException.conflict("Không thể tạo đề chuẩn đủ câu hỏi không trùng lặp.");
+        }
+
+        Collections.shuffle(selected);
+        jdbc.update("UPDATE preset_exam_sets SET duration_minutes = ? WHERE id = ?",
+                rule.durationMinutes(), draft.id());
+        replaceDraftQuestionEntries(draft.id(), selected);
+        return detail(draft.id());
     }
 
     @Transactional
@@ -531,9 +599,13 @@ public class AdminPresetService {
     public Matrix matrix(String licenseClass) {
         String license = license(licenseClass);
         ExamMatrix.Rule rule = ExamMatrix.forClass(license);
-        return new Matrix(license, CurrentQuestionBank.currentVersion(), null, rule.totalQuestions(), rule.durationMinutes(),
+        String bank = CurrentQuestionBank.currentVersion();
+        if (!CurrentQuestionBank.DEFAULT_VERSION.equals(bank)) {
+            throw BusinessException.conflict("Chưa có ma trận chuẩn cho ngân hàng câu hỏi này.");
+        }
+        return new Matrix(license, bank, ExamMatrix.policyId(), rule.totalQuestions(), rule.durationMinutes(),
                 rule.requiredCorrect(), 1, new TreeMap<>(rule.ordinaryByChapter()),
-                null, null, false, false);
+                null, null, false, false, new TreeMap<>(rule.ordinaryChapterGroups()));
     }
 
     private List<PresetQuestionItem> loadQuestionItems(UUID presetId, String licenseClass) {

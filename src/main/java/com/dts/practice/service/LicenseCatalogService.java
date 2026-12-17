@@ -131,10 +131,11 @@ public class LicenseCatalogService {
 
         for (Map.Entry<Integer, Integer> quota
                 : rule.ordinaryByChapter().entrySet()) {
-            int chapter = quota.getKey();
+            long ordinaryAvailable = rule.chaptersFor(quota.getKey()).stream()
+                    .mapToLong(chapter -> actualByChapter[chapter] - criticalByChapter[chapter])
+                    .sum();
 
-            if (actualByChapter[chapter] - criticalByChapter[chapter]
-                    < quota.getValue()) {
+            if (ordinaryAvailable < quota.getValue()) {
                 examAvailable = false;
             }
         }

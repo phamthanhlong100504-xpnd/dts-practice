@@ -192,4 +192,23 @@ public interface QuestionRepository extends JpaRepository<Question, Integer> {
             @Param("chapter") int chapter,
             @Param("limit") int limit
     );
+
+    @Query(
+        value = "SELECT * FROM questions "
+            + "WHERE bank_version = :bankVersion "
+            + "AND is_active = TRUE "
+            + "AND chapter IN (:chapters) "
+            + "AND jsonb_exists(applicable_licenses, :licenseClass) "
+            + "AND NOT jsonb_exists("
+            + "COALESCE(critical_licenses, '[]'::jsonb), :licenseClass"
+            + ") "
+            + "ORDER BY RANDOM() LIMIT :limit",
+        nativeQuery = true
+    )
+    List<Question> findRandomExamOrdinaryInChapters(
+            @Param("bankVersion") String bankVersion,
+            @Param("licenseClass") String licenseClass,
+            @Param("chapters") List<Integer> chapters,
+            @Param("limit") int limit
+    );
 }
