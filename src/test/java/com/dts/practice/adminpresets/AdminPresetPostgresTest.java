@@ -106,7 +106,8 @@ class AdminPresetPostgresTest {
         assertEquals(0,created.sourceQuestionIds().size());
         var policy=service.matrix("A1");
         assertEquals(25,policy.totalQuestions());
-        assertNull(policy.matrixPolicyVersion());
+        assertEquals("CSGT_2262_2025_600_V1", policy.matrixPolicyVersion());
+        assertEquals(List.of(3, 4), policy.chapterGroups().get(3));
         assertFalse(policy.editable());
         assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM preset_exam_sets",Long.class).longValue());
         var catalog=service.availableQuestions("A1",null,null,"",20,0);

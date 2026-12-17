@@ -1,6 +1,7 @@
 """Read-only comparison of fixed sets with the Practice question bank."""
 
 import argparse
+import csv
 import json
 import subprocess
 from pathlib import Path
@@ -8,7 +9,11 @@ from pathlib import Path
 from generate_preset_exam_sets_2026 import (
     BANK,
     MATRIX,
+    POLICY,
+    POLICY_ID,
+    canonical_sha256,
     generate,
+    ordinary_group_counts,
     require,
 )
 
@@ -26,7 +31,8 @@ SELECT COALESCE(
     '[]'::json
 )::text
 FROM questions
-WHERE bank_version = 'dts-2026-600-v1';
+WHERE bank_version = 'dts-2026-600-v1'
+  AND is_active IS TRUE AND deleted_at IS NULL;
 """
 
 COUNTS_SQL = """
@@ -73,10 +79,50 @@ def query(container, sql):
     return result.stdout.strip()
 
 
+def load_audit(path):
+    """Read the single-bank export made by 02-dts_practice.sql, without Docker."""
+    required = {"db_name", "exported_at", "kind", "record_id", "source_id",
+                "chapter", "is_critical", "is_active", "status",
+                "applicable_licenses", "critical_licenses"}
+    active, timestamps = [], set()
+    with Path(path).open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        require(required <= set(reader.fieldnames or []), "Sai định dạng CSV 02-dts_practice")
+        for row in reader:
+            require(row["db_name"] == "dts_practice" and row["exported_at"],
+                    "CSV không thuộc dts_practice hoặc thiếu thời điểm")
+            timestamps.add(row["exported_at"])
+            if row["kind"] != "QUESTION":
+                continue
+            require(row["status"] in ("PRESENT", "DELETED")
+                    and row["is_active"] in ("true", "false"), "Trạng thái câu không hợp lệ")
+            if row["status"] != "PRESENT" or row["is_active"] != "true":
+                continue
+            require(row["is_critical"] in ("true", "false"), "Thiếu nhãn điểm liệt")
+            active.append(dict(
+                id=int(row["record_id"]), sourceQuestionId=int(row["source_id"]),
+                chapter=int(row["chapter"]), isCritical=row["is_critical"] == "true",
+                applicableLicenses=json.loads(row["applicable_licenses"] or "[]"),
+                criticalLicenses=json.loads(row["critical_licenses"] or "[]"),
+            ))
+    require(len(timestamps) == 1, "CSV rỗng hoặc ghép nhiều thời điểm")
+    return active
+
+
 def verify(manifest, source, rules, rows):
     require(
         manifest.get("bankVersion") == BANK,
         "Manifest sai phiên bản",
+    )
+    require(
+        manifest.get("matrixPolicyVersion") == POLICY_ID
+        and manifest.get("matrixPolicySha256") == canonical_sha256(POLICY),
+        "Manifest sai chính sách ma trận",
+    )
+    require(
+        manifest.get("questionsSha256") == canonical_sha256(source)
+        and manifest.get("criticalRulesSha256") == canonical_sha256(rules),
+        "Manifest sai digest nguồn",
     )
     require(
         isinstance(rows, list) and len(rows) == 600,
@@ -154,7 +200,8 @@ def verify(manifest, source, rules, rows):
             f"Đề {label}: thiếu hoặc trùng câu",
         )
         require(
-            item["durationMinutes"] == minutes
+            item["totalQuestions"] == total
+            and item["durationMinutes"] == minutes
             and item["requiredCorrect"] == required,
             f"Đề {label}: sai thời gian hoặc điểm đạt",
         )
@@ -169,7 +216,7 @@ def verify(manifest, source, rules, rows):
             f"Đề {label}: sai câu điểm liệt",
         )
 
-        by_chapter = {}
+        ordinary_chapters = []
 
         for source_id in source_ids:
             row = db[source_id]
@@ -181,13 +228,10 @@ def verify(manifest, source, rules, rows):
             )
 
             if source_id not in critical_ids:
-                chapter = row["chapter"]
-                by_chapter[chapter] = (
-                    by_chapter.get(chapter, 0) + 1
-                )
+                ordinary_chapters.append(row["chapter"])
 
         require(
-            by_chapter == quotas,
+            ordinary_group_counts(ordinary_chapters, quotas) == quotas,
             f"Đề {label}: sai ma trận chương",
         )
 
@@ -223,10 +267,9 @@ def main():
             / "data/question-banks/2026/600"
         ),
     )
-    parser.add_argument(
-        "--container",
-        default="dts-practice-postgres",
-    )
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--csv", type=Path, help="CSV from 02-dts_practice.sql (v1)")
+    inputs.add_argument("--container", help="Explicit Docker container for isolated tests only")
 
     args = parser.parse_args()
 
@@ -253,19 +296,15 @@ def main():
         "dừng để kiểm tra",
     )
 
-    rows = json.loads(
-        query(args.container, QUESTIONS_SQL)
-    )
+    rows = (load_audit(args.csv) if args.csv is not None
+            else json.loads(query(args.container, QUESTIONS_SQL)))
     mapped = verify(
         manifest,
         source,
         rules,
         rows,
     )
-    counts = query(
-        args.container,
-        COUNTS_SQL,
-    )
+    counts = query(args.container, COUNTS_SQL) if args.container else None
 
     require(
         len(mapped) == 300,
@@ -297,14 +336,11 @@ def main():
         "; số câu:",
         len(mapped[first_id]),
     )
-    print(
-        "Bản ghi hiện có "
-        "preset_sets|preset_questions|attempts =",
-        counts,
-    )
-    print(
-        "Chỉ đọc database; chưa INSERT/UPDATE/DELETE"
-    )
+    if counts is not None:
+        print("preset_sets|preset_questions|attempts =", counts)
+    else:
+        print("CSV overlay only: kiểm tra ánh xạ đề đích, chưa xác nhận đã phát hành.")
+    print("CHECK PASS | 600 active | 300 presets | 11700 items | writes=0")
 
 
 if __name__ == "__main__":

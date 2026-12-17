@@ -110,20 +110,21 @@ class ExamServiceTest {
                 .build();
     }
 
-    @Test
-    void testStartExamSuccess() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"A1", "A", "B1"})
+    void testStartExamSuccess(String license) {
         StartExamRequest request =
-                new StartExamRequest("A1", 25, 19, "EXAM", "Test User");
+                new StartExamRequest(license, 25, 19, "EXAM", "Test User");
 
         Question critical = question(1, 1, true);
         List<Question> selected = new ArrayList<>();
         selected.add(critical);
 
-        when(questionRepository.findRandomExamCritical(BANK, "A1"))
+        when(questionRepository.findRandomExamCritical(BANK, license))
                 .thenReturn(List.of(critical));
 
         when(questionRepository.findRandomExamOrdinary(
-                eq(BANK), eq("A1"), anyInt(), anyInt()
+                eq(BANK), eq(license), anyInt(), anyInt()
         )).thenAnswer(invocation -> {
             int chapter = invocation.getArgument(2);
             int limit = invocation.getArgument(3);
@@ -137,6 +138,15 @@ class ExamServiceTest {
             }
 
             return chapterQuestions;
+        });
+
+        when(questionRepository.findRandomExamOrdinaryInChapters(
+                eq(BANK), eq(license), eq(List.of(3, 4)), eq(1)
+        )).thenAnswer(invocation -> {
+            int chapter = "B1".equals(license) ? 4 : 3;
+            Question item = question(chapter * 100 + 1, chapter, false);
+            selected.add(item);
+            return List.of(item);
         });
 
         when(examRepository.save(any(Exam.class)))
@@ -159,7 +169,7 @@ class ExamServiceTest {
 
         assertNotNull(response);
         assertEquals("IN_PROGRESS", response.status());
-        assertEquals("A1", response.examType());
+        assertEquals(license, response.examType());
         assertEquals(25, response.totalQuestions());
         assertEquals(19, response.durationMinutes());
         assertEquals(25, response.questions().size());
@@ -169,6 +179,13 @@ class ExamServiceTest {
         // Khi bài đang làm, đáp án đúng không được lộ ra.
         assertTrue(response.questions().stream()
                 .allMatch(item -> item.correctAnswer() == null));
+
+        verify(questionRepository).findRandomExamOrdinaryInChapters(
+                BANK, license, List.of(3, 4), 1);
+        verify(questionRepository, never()).findRandomExamOrdinary(
+                eq(BANK), eq(license), eq(3), anyInt());
+        verify(questionRepository, never()).findRandomExamOrdinary(
+                eq(BANK), eq(license), eq(4), anyInt());
 
         verify(examAnswerRepository, times(25))
                 .save(any(ExamAnswer.class));

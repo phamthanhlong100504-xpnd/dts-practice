@@ -32,8 +32,14 @@ public final class AdminPresetModels {
     public record PickRandomRequest(
             List<ChapterPickItem> chapters,
             Boolean replaceExisting,
-            Integer durationMinutes
-    ) {}
+            Integer durationMinutes,
+            Boolean standardMatrix
+    ) {
+        public PickRandomRequest(List<ChapterPickItem> chapters, Boolean replaceExisting,
+                                 Integer durationMinutes) {
+            this(chapters, replaceExisting, durationMinutes, false);
+        }
+    }
 
     public record BuilderChapter(
             String key,
@@ -145,5 +151,6 @@ public final class AdminPresetModels {
                          int durationMinutes, int requiredCorrect,
                          int criticalQuestionCount, Map<Integer, Integer> chapterQuotas,
                          Instant effectiveFrom, Instant effectiveUntil,
-                         boolean policyVersioned, boolean editable) {}
+                         boolean policyVersioned, boolean editable,
+                         Map<Integer, List<Integer>> chapterGroups) {}
 }

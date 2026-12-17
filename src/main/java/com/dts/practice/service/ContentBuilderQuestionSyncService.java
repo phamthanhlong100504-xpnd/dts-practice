@@ -723,7 +723,7 @@ public class ContentBuilderQuestionSyncService {
                 int chapter = entry.getKey();
                 int required = entry.getValue();
                 long ordinaryAvailable = activeQuestions.stream()
-                        .filter(q -> Objects.equals(q.getChapter(), chapter))
+                        .filter(q -> rule.chaptersFor(chapter).contains(q.getChapter()))
                         .filter(q -> q.getApplicableLicenses() != null && q.getApplicableLicenses().contains(license))
                         .filter(q -> q.getCriticalLicenses() == null || !q.getCriticalLicenses().contains(license))
                         .count();
