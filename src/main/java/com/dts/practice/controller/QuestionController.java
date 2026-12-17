@@ -1,14 +1,19 @@
 package com.dts.practice.controller;
 
+import com.dts.practice.dto.request.RecordChapterAnswerRequest;
 import com.dts.practice.dto.response.ApiResponse;
+import com.dts.practice.dto.response.ChapterAnswerCheck;
 import com.dts.practice.dto.response.QuestionResponse;
 import com.dts.practice.service.QuestionService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -34,6 +39,15 @@ public class QuestionController {
         return ApiResponse.ok(
                 questionService.getByChapter(chapter, licenseClass)
         );
+    }
+
+    @PostMapping("/chapter/{chapter}/check-answer")
+    @PreAuthorize("hasAuthority('PERM_practice:read')")
+    public ApiResponse<ChapterAnswerCheck> checkChapterAnswer(
+            @PathVariable int chapter, @RequestParam String bankVersion,
+            @Valid @RequestBody RecordChapterAnswerRequest request
+    ) {
+        return ApiResponse.ok(questionService.checkChapterAnswer(chapter, bankVersion, request));
     }
 
     @GetMapping("/batch")
