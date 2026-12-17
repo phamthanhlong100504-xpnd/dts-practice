@@ -22,6 +22,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -29,6 +33,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -37,6 +42,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -110,11 +116,23 @@ class ExamServiceTest {
                 .build();
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"A1", "A", "B1"})
-    void testStartExamSuccess(String license) {
-        StartExamRequest request =
-                new StartExamRequest(license, 25, 19, "EXAM", "Test User");
+    static Stream<Arguments> examCases() {
+        return Stream.of("A1", "A", "B1", "B", "C1", "C", "D1", "D2", "D",
+                        "BE", "C1E", "CE", "D1E", "D2E", "DE")
+                .flatMap(license -> Stream.of("EXAM", "PRACTICE")
+                        .map(mode -> Arguments.of(license, mode)));
+    }
+
+    @ParameterizedTest(name = "{0} / {1}")
+    @MethodSource("examCases")
+    void testStartExamSuccess(String license, String mode) {
+        ExamMatrix.Rule rule = ExamMatrix.forClass(license);
+        boolean pooled = List.of("A1", "A", "B1").contains(license);
+        // Exercise both explicit settings and the web request with server defaults.
+        boolean explicit = "EXAM".equals(mode);
+        StartExamRequest request = new StartExamRequest(license,
+                explicit ? rule.totalQuestions() : null,
+                explicit ? rule.durationMinutes() : null, mode, "Test User");
 
         Question critical = question(1, 1, true);
         List<Question> selected = new ArrayList<>();
@@ -140,14 +158,16 @@ class ExamServiceTest {
             return chapterQuestions;
         });
 
-        when(questionRepository.findRandomExamOrdinaryInChapters(
-                eq(BANK), eq(license), eq(List.of(3, 4)), eq(1)
-        )).thenAnswer(invocation -> {
-            int chapter = "B1".equals(license) ? 4 : 3;
-            Question item = question(chapter * 100 + 1, chapter, false);
-            selected.add(item);
-            return List.of(item);
-        });
+        if (pooled) {
+            when(questionRepository.findRandomExamOrdinaryInChapters(
+                    eq(BANK), eq(license), eq(List.of(3, 4)), eq(1)
+            )).thenAnswer(invocation -> {
+                int chapter = "B1".equals(license) ? 4 : 3;
+                Question item = question(chapter * 100 + 1, chapter, false);
+                selected.add(item);
+                return List.of(item);
+            });
+        }
 
         when(examRepository.save(any(Exam.class)))
                 .thenAnswer(invocation -> {
@@ -170,9 +190,25 @@ class ExamServiceTest {
         assertNotNull(response);
         assertEquals("IN_PROGRESS", response.status());
         assertEquals(license, response.examType());
-        assertEquals(25, response.totalQuestions());
-        assertEquals(19, response.durationMinutes());
-        assertEquals(25, response.questions().size());
+        assertEquals(mode, response.mode());
+        assertEquals(rule.totalQuestions(), response.totalQuestions());
+        assertEquals(rule.durationMinutes(), response.durationMinutes());
+        assertEquals(rule.totalQuestions(), response.questions().size());
+        assertEquals(rule.totalQuestions(), response.questions().stream()
+                .map(QuestionResponse::id).distinct().count());
+        assertEquals(List.of(critical.getId()), response.questions().stream()
+                .filter(q -> Boolean.TRUE.equals(q.isCritical()))
+                .map(QuestionResponse::id).toList());
+
+        // ExamMatrixTest independently fixes the expected quotas for all 15 licenses.
+        for (var quota : rule.ordinaryByChapter().entrySet()) {
+            List<Integer> chapters = rule.chaptersFor(quota.getKey());
+            long actual = response.questions().stream()
+                    .filter(q -> Boolean.FALSE.equals(q.isCritical()))
+                    .filter(q -> chapters.contains(q.chapter()))
+                    .count();
+            assertEquals(quota.getValue().longValue(), actual, license + " " + chapters);
+        }
         assertNotNull(response.answers());
         assertTrue(response.answers().isEmpty());
 
@@ -180,15 +216,37 @@ class ExamServiceTest {
         assertTrue(response.questions().stream()
                 .allMatch(item -> item.correctAnswer() == null));
 
-        verify(questionRepository).findRandomExamOrdinaryInChapters(
-                BANK, license, List.of(3, 4), 1);
-        verify(questionRepository, never()).findRandomExamOrdinary(
-                eq(BANK), eq(license), eq(3), anyInt());
-        verify(questionRepository, never()).findRandomExamOrdinary(
-                eq(BANK), eq(license), eq(4), anyInt());
-
-        verify(examAnswerRepository, times(25))
+        verify(questionRepository).findRandomExamCritical(BANK, license);
+        if (pooled) {
+            verify(questionRepository).findRandomExamOrdinaryInChapters(
+                    BANK, license, List.of(3, 4), 1);
+            verify(questionRepository, never()).findRandomExamOrdinary(
+                    eq(BANK), eq(license), eq(3), anyInt());
+            verify(questionRepository, never()).findRandomExamOrdinary(
+                    eq(BANK), eq(license), eq(4), anyInt());
+        } else {
+            verify(questionRepository, never()).findRandomExamOrdinaryInChapters(
+                    anyString(), anyString(), anyList(), anyInt());
+        }
+        verify(examAnswerRepository, times(rule.totalQuestions()))
                 .save(any(ExamAnswer.class));
+    }
+
+    // Guard the SQL that mocked repositories do not execute in service tests.
+    @ParameterizedTest
+    @ValueSource(strings = {"findRandomExamCritical", "findRandomExamOrdinary",
+            "findRandomExamOrdinaryInChapters"})
+    void randomQueryExcludesSoftDeletedQuestions(String methodName) {
+        var method = Stream.of(QuestionRepository.class.getDeclaredMethods())
+                .filter(m -> m.getName().equals(methodName))
+                .findFirst().orElseThrow();
+        Query query = method.getAnnotation(Query.class);
+        assertNotNull(query);
+        assertTrue(query.nativeQuery());
+        String sql = query.value().toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("\\s+", " ");
+        assertTrue(sql.contains("and is_active = true "), methodName);
+        assertTrue(sql.contains("and deleted_at is null "), methodName);
     }
 
     @Test
