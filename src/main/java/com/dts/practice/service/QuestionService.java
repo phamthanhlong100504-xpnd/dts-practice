@@ -1,5 +1,7 @@
 package com.dts.practice.service;
 
+import com.dts.practice.dto.request.RecordChapterAnswerRequest;
+import com.dts.practice.dto.response.ChapterAnswerCheck;
 import com.dts.practice.dto.response.QuestionResponse;
 import com.dts.practice.entity.Question;
 import com.dts.practice.exception.BusinessException;
@@ -11,8 +13,10 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -77,6 +81,49 @@ public class QuestionService {
 
     public List<QuestionResponse> getByChapter(Integer chapterId) {
         return getByChapter(chapterId, null);
+    }
+
+    /** Use the Practice row ID, never the source number or a cached chapter list. */
+    public ChapterAnswerCheck checkChapterAnswer(
+            int chapter, String bankVersion, RecordChapterAnswerRequest request
+    ) {
+        String license = normalizeLicenseClass(request.licenseClass());
+        if (license == null || chapter <= 0 || request.selectedAnswer() == null
+                || request.selectedAnswer().isBlank() || request.selectedAnswer().length() > 10) {
+            throw BusinessException.badRequest("Invalid chapter answer");
+        }
+        if (!CurrentQuestionBank.currentVersion().equals(bankVersion)) {
+            throw BusinessException.conflict("Question bank changed. Reload the chapter.");
+        }
+        Question row = questionRepository.findById(request.questionId())
+                .filter(q -> Boolean.TRUE.equals(q.getIsActive()) && q.getDeletedAt() == null)
+                .filter(q -> bankVersion.equals(q.getBankVersion()) && Integer.valueOf(chapter).equals(q.getChapter()))
+                .filter(q -> q.getApplicableLicenses() != null && q.getApplicableLicenses().contains(license))
+                .orElseThrow(() -> BusinessException.badRequest("Question not available in this chapter and license"));
+
+        String selected = request.selectedAnswer().trim().toUpperCase(Locale.ROOT);
+        String key = row.getCorrectAnswer() == null ? "" : row.getCorrectAnswer().trim().toUpperCase(Locale.ROOT);
+        Object options = questionMapper.toResponse(row).options();
+        if (!(options instanceof List<?> choices) || choices.size() < 2) {
+            throw BusinessException.conflict("Invalid question options");
+        }
+        Set<String> labels = new HashSet<>();
+        for (Object option : choices) {
+            if (!(option instanceof Map<?, ?> map) || !(map.get("label") instanceof String label)
+                    || label.isBlank() || !labels.add(label.trim().toUpperCase(Locale.ROOT))) {
+                throw BusinessException.conflict("Invalid question options");
+            }
+        }
+        if (!labels.contains(key)) {
+            throw BusinessException.conflict("Answer key missing from question options");
+        }
+        if (!labels.contains(selected)) {
+            throw BusinessException.badRequest("Answer option does not belong to this question");
+        }
+        boolean critical = Boolean.TRUE.equals(row.getIsCritical())
+                && row.getCriticalLicenses() != null && row.getCriticalLicenses().contains(license);
+        return new ChapterAnswerCheck(license, bankVersion, chapter, row.getId(), selected, key,
+                selected.equals(key), critical, row.getExplanation());
     }
 
     public QuestionResponse getById(Integer id, String licenseClass) {
