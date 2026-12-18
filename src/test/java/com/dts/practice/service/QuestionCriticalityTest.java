@@ -9,8 +9,6 @@ import com.dts.practice.repository.QuestionRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestClient;
 
 import java.time.Instant;
 import java.util.List;
@@ -20,8 +18,6 @@ import java.util.UUID;
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 import org.mockito.ArgumentCaptor;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class QuestionCriticalityTest {
     private static final String BANK = TheoryBankScoringPolicy.MODERN_BANK;
@@ -72,13 +68,8 @@ class QuestionCriticalityTest {
     @CsvSource({"dts-2026-600-v1,701,false", "dts-2026-600-v1,632,true", "legacy-v1,701,true"})
     void receiptUsesSessionCriticalIdForModernExamsAndGlobalFlagForLegacy(
             String bank, int criticalId, boolean expected) {
-        RestClient.Builder local = RestClient.builder().baseUrl("http://progress.test");
-        MockRestServiceServer server = MockRestServiceServer.bindTo(local).build();
-        RestClient.Builder builder = mock(RestClient.Builder.class, RETURNS_SELF);
-        when(builder.build()).thenReturn(local.build());
         var delivery = mock(TheoryProgressDelivery.class);
-        var receipts = new ExamProgressReceiptService(null, null, questions, builder, delivery,
-                "http://progress.test", "unit-test");
+        var receipts = new ExamProgressReceiptService(null, null, questions, delivery);
         Exam exam = Exam.builder().id(UUID.randomUUID()).examType("A1").userId(user)
                 .criticalQuestionId(criticalId).bankVersion(bank).mode("EXAM")
                 .startedAt(now.minusSeconds(60)).completedAt(now).totalQuestions(25)
@@ -88,10 +79,7 @@ class QuestionCriticalityTest {
         answer.setSelectedAnswer("D");
         answer.setIsCorrect(false);
         when(questions.findAllById(List.of(632))).thenReturn(List.of(question()));
-        server.expect(requestTo("http://progress.test/internal/v1/practice/exam-results"))
-                .andRespond(withSuccess());
         receipts.record(exam, List.of(answer), !expected);
-        server.verify();
         ArgumentCaptor<TheoryProgressEvent> payload = ArgumentCaptor.captor();
         verify(delivery).enqueue(payload.capture());
         var event = payload.getValue().payload();
@@ -107,7 +95,7 @@ class QuestionCriticalityTest {
     @Test
     void finishingPracticeDoesNotQueueAnAlreadyCheckedAnswerTwice() {
         var delivery = mock(TheoryProgressDelivery.class);
-        var receipts = new ExamProgressReceiptService(null, null, questions, null, delivery, null, null);
+        var receipts = new ExamProgressReceiptService(null, null, questions, delivery);
         var exam = Exam.builder().id(UUID.randomUUID()).userId(user).examType("A1")
                 .mode("PRACTICE").bankVersion(BANK).startedAt(now.minusSeconds(30))
                 .completedAt(now).totalQuestions(25).correctCount(0).wrongCount(25)
@@ -120,7 +108,7 @@ class QuestionCriticalityTest {
     @Test
     void timeoutKeepsOneStableIdPerWrongQuestionAndSkipsUnanswered() {
         var delivery = mock(TheoryProgressDelivery.class);
-        var receipts = new ExamProgressReceiptService(null, null, questions, null, delivery, null, null);
+        var receipts = new ExamProgressReceiptService(null, null, questions, delivery);
         var exam = Exam.builder().id(UUID.randomUUID()).userId(user).examType("B")
                 .mode("EXAM").bankVersion(BANK).startedAt(now.minusSeconds(1200))
                 .completedAt(now).totalQuestions(30).correctCount(0).wrongCount(30)

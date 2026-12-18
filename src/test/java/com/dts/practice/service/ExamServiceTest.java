@@ -364,6 +364,8 @@ class ExamServiceTest {
         verify(examProgressReceiptService).record(
                 eq(exam), eq(List.of()), eq(false)
         );
+        verify(practiceResultEventPublisher).publishExamResult(exam, false);
+        verify(learningProgressEventPublisher).publishTheoryExamAttempt(exam, List.of());
     }
 
     @Test
