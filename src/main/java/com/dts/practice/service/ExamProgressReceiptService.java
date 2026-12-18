@@ -173,7 +173,8 @@ public class ExamProgressReceiptService {
                         }
                         Question q = questionMap.get(wrongAns.getQuestionId());
                         int chapterId = (q != null && q.getChapter() != null) ? q.getChapter() : 1;
-                        boolean isCritical = q != null && Boolean.TRUE.equals(q.getIsCritical());
+                        boolean isCritical = QuestionCriticality.forExam(
+                                exam, wrongAns.getQuestionId(), q);
 
                         Map<String, Object> qPayload = new HashMap<>();
                         qPayload.put("eventId", UUID.randomUUID());

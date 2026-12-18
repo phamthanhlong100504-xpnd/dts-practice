@@ -120,8 +120,7 @@ public class QuestionService {
         if (!labels.contains(selected)) {
             throw BusinessException.badRequest("Answer option does not belong to this question");
         }
-        boolean critical = Boolean.TRUE.equals(row.getIsCritical())
-                && row.getCriticalLicenses() != null && row.getCriticalLicenses().contains(license);
+        boolean critical = QuestionCriticality.forLicense(row, license);
         return new ChapterAnswerCheck(license, bankVersion, chapter, row.getId(), selected, key,
                 selected.equals(key), critical, row.getExplanation());
     }
@@ -187,9 +186,7 @@ public class QuestionService {
             }
             QuestionResponse response = questionMapper.toResponse(question);
             if (license != null) {
-                boolean isCritical = Boolean.TRUE.equals(question.getIsCritical())
-                        && question.getCriticalLicenses() != null
-                        && question.getCriticalLicenses().contains(license);
+                boolean isCritical = QuestionCriticality.forLicense(question, license);
                 response = withCriticalFlag(response, isCritical);
             }
             ordered.add(response);
