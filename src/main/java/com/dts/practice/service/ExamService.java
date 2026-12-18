@@ -719,7 +719,6 @@ public class ExamService {
         exam.setCompletedAt(Instant.now());
 
         examRepository.save(exam);
-        syncWrongQuestionProgress(exam, answers);
 
         ExamResultResponse result =
                 buildResultResponse(exam, answers);
@@ -957,13 +956,6 @@ public class ExamService {
 
     // ==================== HELPERS ====================
 
-    private void syncWrongQuestionProgress(
-            Exam exam,
-            List<ExamAnswer> answers
-    ) {
-        // No-op: wrong question progress tracking is consolidated into DTS_PROGRESS service
-    }
-
     private void validateAnswerOption(
             Question question,
             String selectedAnswer
@@ -1045,7 +1037,6 @@ public class ExamService {
         exam.setCompletedAt(exam.getExpiresAt());
 
         examRepository.save(exam);
-        syncWrongQuestionProgress(exam, answers);
         boolean passed = passedForProgress(exam, answers);
         examProgressReceiptService.record(
                 exam,
