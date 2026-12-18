@@ -1,5 +1,8 @@
 package com.dts.practice.client;
 
+import com.dts.practice.service.TheoryProgressDelivery;
+import com.dts.practice.service.TheoryProgressEvent;
+import com.dts.practice.service.CurrentQuestionBank;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
@@ -15,17 +18,22 @@ import java.util.*;
 @Slf4j
 public class ProgressSyncClient {
 
+    public static final String INTERNAL_KEY_PROPERTY =
+            "${exam.progress-outbox.internal-key:${EXAM_PROGRESS_INTERNAL_KEY:dts-internal-secret-progress-2024}}";
+
     private final RestClient progressClient;
+    private final TheoryProgressDelivery delivery;
     private final String internalKey;
 
     public ProgressSyncClient(
-            RestClient.Builder builder,
+            RestClient.Builder builder, TheoryProgressDelivery delivery,
             @Value("${exam.progress-outbox.progress-url:${PROGRESS_SERVICE_URL:http://dts-progress:8083}}")
             String progressUrl,
-            @Value("${exam.progress-outbox.internal-key:${EXAM_PROGRESS_INTERNAL_KEY:dts-internal-secret-progress-2024}}")
+            @Value(INTERNAL_KEY_PROPERTY)
             String internalKey
     ) {
         this.internalKey = internalKey;
+        this.delivery = delivery;
 
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
@@ -41,6 +49,7 @@ public class ProgressSyncClient {
     public List<WrongQuestionSyncDto> getWrongQuestions(UUID userId, String licenseClass) {
         if (progressClient == null) return List.of();
         try {
+            delivery.onStudyAccess(new TheoryProgressEvent.Scope(userId, licenseClass, CurrentQuestionBank.currentVersion()));
             ApiResponseDto<List<WrongQuestionSyncDto>> response = progressClient.get()
                     .uri("/internal/v1/practice/users/{userId}/wrong-questions?licenseClass={license}", userId, licenseClass)
                     .header("X-DTS-Internal-Key", internalKey)
@@ -56,6 +65,7 @@ public class ProgressSyncClient {
     public CriticalOverviewSyncDto getCriticalOverview(UUID userId, String licenseClass) {
         if (progressClient == null) return null;
         try {
+            delivery.onStudyAccess(new TheoryProgressEvent.Scope(userId, licenseClass, CurrentQuestionBank.currentVersion()));
             ApiResponseDto<CriticalOverviewSyncDto> response = progressClient.get()
                     .uri("/internal/v1/practice/users/{userId}/critical-overview?licenseClass={license}", userId, licenseClass)
                     .header("X-DTS-Internal-Key", internalKey)
@@ -115,42 +125,10 @@ public class ProgressSyncClient {
             String dimension, Boolean learned, Boolean needsReview, Instant studiedAt,
             String selectedAnswer, Boolean isCorrect
     ) {
-        if (progressClient == null) return;
-        Map<String, Object> payload = new HashMap<>();
-        payload.put("eventId", UUID.randomUUID());
-        payload.put("eventType", "QUESTION_PROGRESS_CHANGED");
-        payload.put("schemaVersion", 1);
-        payload.put("source", "dts-practice");
-        payload.put("eventSequence", System.currentTimeMillis());
-        payload.put("userId", userId);
-        payload.put("licenseClass", licenseClass);
-        payload.put("bankVersion", bankVersion);
-        payload.put("questionId", questionId);
-        payload.put("chapterId", chapterId != null ? chapterId : 1);
-        payload.put("critical", Boolean.TRUE.equals(critical));
-        payload.put("dimension", dimension);
-        if (learned != null) payload.put("learned", learned);
-        if (needsReview != null) payload.put("needsReview", needsReview);
-        payload.put("studiedAt", studiedAt != null ? studiedAt : Instant.now());
-        if (selectedAnswer != null && !selectedAnswer.isBlank()) {
-            payload.put("selectedAnswer", selectedAnswer.trim());
-        }
-        if (isCorrect != null) {
-            payload.put("isCorrect", isCorrect);
-        }
-
-        try {
-            progressClient.post()
-                    .uri("/internal/v1/practice/question-progress")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header("X-DTS-Internal-Key", internalKey)
-                    .body(payload)
-                    .retrieve()
-                    .toBodilessEntity();
-            log.info("Synced question progress to dts-progress: user {}, question {}, dimension {}", userId, questionId, dimension);
-        } catch (Exception ex) {
-            log.warn("Non-fatal: could not sync question progress to dts-progress: {}", ex.getMessage());
-        }
+        var scope = new TheoryProgressEvent.Scope(userId, licenseClass, bankVersion);
+        delivery.enqueue(TheoryProgressEvent.study(scope, questionId, chapterId == null ? 1 : chapterId,
+                Boolean.TRUE.equals(critical), dimension, learned, needsReview,
+                studiedAt != null ? studiedAt : Instant.now(), selectedAnswer, isCorrect));
     }
 
     public boolean pushSimulationProgress(Map<String, Object> payload) {

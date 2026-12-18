@@ -138,7 +138,7 @@ public class WrongReviewInteractionService {
                 userId
         );
 
-        // Đáp án của session và needsReview commit cùng một transaction.
+        // Chỉ gửi kết quả sang Progress sau khi lưu thành công đáp án của phiên.
         wrongQuestionProgressService.recordAnswer(
                 userId,
                 session.licenseClass(),

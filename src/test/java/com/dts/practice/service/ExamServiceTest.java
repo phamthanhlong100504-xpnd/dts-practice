@@ -699,9 +699,13 @@ class ExamServiceTest {
         assertEquals(0, response.unansweredCount());
         assertFalse(response.passed());
         verify(examRepository).save(exam);
+        var repeated = examService.finishExam(exam.getId(), userDetails.userId());
+        assertEquals(response.correctCount(), repeated.correctCount());
         verify(examProgressReceiptService).record(
                 eq(exam), eq(List.of(answer1, answer2)), eq(false)
         );
+        verify(learningProgressEventPublisher).publishTheoryExamAttempt(exam, List.of(answer1, answer2));
+        verify(practiceResultEventPublisher).publishExamResult(exam, false);
     }
 
     @Test
