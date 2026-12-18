@@ -24,7 +24,7 @@ public class SimulationProgressAdminController {
 
     @PostMapping("/progress-backfill")
     @PreAuthorize("hasAuthority('ROLE_ADMIN')")
-    @Operation(summary = "Backfill all historical simulation attempts and bookmarks into dts-progress user_simulation_progress")
+    @Operation(summary = "Reconcile only MP4 v2 simulation attempts and bookmarks into dts-progress user_simulation_progress")
     public ResponseEntity<ApiResponse<Map<String, Object>>> backfill() {
         return ResponseEntity.ok(ApiResponse.ok(syncService.backfillAll()));
     }
