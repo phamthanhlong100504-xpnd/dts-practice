@@ -87,11 +87,7 @@ public class WrongQuestionService {
                     QuestionResponse response =
                             questionMapper.toResponse(question);
 
-                    boolean isCritical =
-                            Boolean.TRUE.equals(question.getIsCritical())
-                                    && question.getCriticalLicenses() != null
-                                    && question.getCriticalLicenses()
-                                            .contains(license);
+                    boolean isCritical = QuestionCriticality.forLicense(question, license);
 
                     return new WrongQuestionResponse(
                             question.getId(),

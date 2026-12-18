@@ -2,6 +2,7 @@ package com.dts.practice.service;
 
 import com.dts.practice.client.ProgressSyncClient;
 import com.dts.practice.client.WrongQuestionSyncDto;
+import com.dts.practice.entity.Exam;
 import com.dts.practice.entity.Question;
 import com.dts.practice.exception.BusinessException;
 import com.dts.practice.repository.QuestionRepository;
@@ -31,8 +32,19 @@ public class WrongQuestionProgressService {
         }
 
         Question question = questionRepository.findById(questionId).orElse(null);
+        syncAnswer(userId, licenseClass, bankVersion, questionId, question, selectedAnswer, answeredAt,
+                QuestionCriticality.forLicense(question, licenseClass));
+    }
+
+    @Transactional
+    public void recordPracticeAnswer(Exam exam, Question question, String selectedAnswer, Instant answeredAt) {
+        syncAnswer(exam.getUserId(), exam.getExamType(), exam.getBankVersion(), question.getId(),
+                question, selectedAnswer, answeredAt, QuestionCriticality.forExam(exam, question.getId(), question));
+    }
+
+    private void syncAnswer(UUID userId, String licenseClass, String bankVersion, Integer questionId,
+                            Question question, String selectedAnswer, Instant answeredAt, boolean isCritical) {
         int chapterId = (question != null && question.getChapter() != null) ? question.getChapter() : 1;
-        boolean isCritical = question != null && Boolean.TRUE.equals(question.getIsCritical());
         String normalizedAnswer = selectedAnswer.trim().toUpperCase(Locale.ROOT);
         boolean isCorrect = question != null && normalizedAnswer.equalsIgnoreCase(question.getCorrectAnswer());
 

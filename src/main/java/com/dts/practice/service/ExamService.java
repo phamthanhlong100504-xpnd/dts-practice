@@ -535,13 +535,8 @@ public class ExamService {
         Instant answeredAt = Instant.now();
         if ("PRACTICE".equals(exam.getMode())
                 && TheoryBankScoringPolicy.usesModernExamMatrix(exam.getBankVersion())) {
-            wrongQuestionProgressService.recordAnswer(
-                    userId,
-                    exam.getExamType(),
-                    exam.getBankVersion(),
-                    questionId,
-                    request.selectedAnswer(),
-                    answeredAt
+            wrongQuestionProgressService.recordPracticeAnswer(
+                    exam, question, request.selectedAnswer(), answeredAt
             );
         }
 
@@ -1112,15 +1107,7 @@ public class ExamService {
         QuestionResponse response =
                 questionMapper.toResponse(question);
 
-        boolean critical =
-                TheoryBankScoringPolicy.usesModernExamMatrix(exam.getBankVersion())
-                        ? Objects.equals(
-                                exam.getCriticalQuestionId(),
-                                question.getId()
-                        )
-                        : Boolean.TRUE.equals(
-                                question.getIsCritical()
-                        );
+        boolean critical = QuestionCriticality.forExam(exam, question.getId(), question);
 
         boolean reveal = exam.getStatus() == ExamStatus.COMPLETED
                 || exam.getStatus() == ExamStatus.TIMEOUT;
@@ -1253,14 +1240,7 @@ public class ExamService {
             );
             detail.put(
                     "isCritical",
-                    TheoryBankScoringPolicy.usesModernExamMatrix(exam.getBankVersion())
-                            ? Objects.equals(
-                                    exam.getCriticalQuestionId(),
-                                    question.getId()
-                            )
-                            : Boolean.TRUE.equals(
-                                    question.getIsCritical()
-                            )
+                    QuestionCriticality.forExam(exam, question.getId(), question)
             );
             detail.put(
                     "explanation",

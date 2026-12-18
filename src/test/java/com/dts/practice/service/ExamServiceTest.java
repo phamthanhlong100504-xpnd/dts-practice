@@ -590,6 +590,8 @@ class ExamServiceTest {
         assertFalse(response.isCorrect());
         assertEquals("B", response.correctAnswer());
         assertEquals("Explanation", response.explanation());
+        verify(wrongQuestionProgressService).recordPracticeAnswer(
+                same(exam), same(question), eq("A"), any(Instant.class));
     }
 
     @Test
