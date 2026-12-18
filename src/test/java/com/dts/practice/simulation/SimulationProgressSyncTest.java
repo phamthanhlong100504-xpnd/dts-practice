@@ -24,9 +24,16 @@ class SimulationProgressSyncTest {
 
         UUID userId = UUID.randomUUID();
         UUID scenarioId = UUID.randomUUID();
-        String bank = "dts-simulation-120-video-v1";
+        String bank = SimulationProgressSyncService.MP4;
 
-        when(client.pushSimulationProgress(anyMap())).thenReturn(false);
+        doAnswer(inv -> {
+            RowCallbackHandler handler = inv.getArgument(1);
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getLong("revision")).thenReturn(1797600000000000L);
+            handler.processRow(rs);
+            return null;
+        }).when(jdbc).query(contains("WITH learned"), any(RowCallbackHandler.class), eq(userId), eq(bank), eq(userId), eq(bank));
+        when(client.pushMp4Snapshot(anyMap())).thenReturn(false);
 
         SimulationProgressSyncService syncService = new SimulationProgressSyncService(jdbc, client, bankClient, true, true);
         SimulationLearningModel.Row row = new SimulationLearningModel.Row();
@@ -42,6 +49,7 @@ class SimulationProgressSyncTest {
 
         syncService.syncAttemptCompletedAfterCommit(row, Instant.now());
 
+        verify(client).pushMp4Snapshot(anyMap());
         assertTrue(syncService.isDirty(userId, bank));
         assertFalse(syncService.isReadFromProgressEnabled(userId, bank));
 
@@ -97,5 +105,35 @@ class SimulationProgressSyncTest {
         Set<UUID> bookmarks = reviewRepo.bookmarks(userId, bank);
         assertTrue(bookmarks.isEmpty());
         verify(jdbc).queryForList(contains("FROM simulation_bookmarks"), eq(UUID.class), eq(userId), eq(bank));
+    }
+
+    @Test
+    void noV1WritesAndRecoverAnEmptyScopeFromRemoteBookmarksAfterRestart() throws Exception {
+        var jdbc = mock(JdbcTemplate.class);
+        var client = mock(ProgressSyncClient.class);
+        var service = new SimulationProgressSyncService(jdbc, client, mock(SimulationBankClient.class), true, true);
+        var row = new SimulationLearningModel.Row();
+        row.bank = "dts-simulation-120-video-v1";
+        row.user = UUID.randomUUID();
+        service.syncAttemptCompletedAfterCommit(row, Instant.now());
+        verifyNoInteractions(client, jdbc);
+
+        UUID user = row.user;
+        String bank = SimulationProgressSyncService.MP4;
+        when(client.mp4MarkedUsers(null)).thenReturn(List.of(user));
+        doAnswer(inv -> {
+            RowCallbackHandler handler = inv.getArgument(1);
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getLong("revision")).thenReturn(System.currentTimeMillis() * 1000);
+            handler.processRow(rs);
+            return null;
+        }).when(jdbc).query(contains("WITH learned"), any(RowCallbackHandler.class), eq(user), eq(bank), eq(user), eq(bank));
+        when(client.pushMp4Snapshot(anyMap())).thenReturn(false, true);
+        service.recoverHistory();
+        assertTrue(service.isDirty(user, bank));
+        service.reconcileDirtyAndRecent();
+        assertFalse(service.isDirty(user, bank));
+        verify(client, times(2)).pushMp4Snapshot(argThat(m -> user.equals(m.get("userId"))
+                && bank.equals(m.get("bankVersion")) && List.of().equals(m.get("items"))));
     }
 }

@@ -21,14 +21,14 @@ import java.util.concurrent.ConcurrentHashMap;
 @Lazy(false)
 public class SimulationProgressSyncService {
 
-    private static final int BACKFILL_BATCH_SIZE = 200;
+    static final String MP4 = "dts-simulation-120-mp4-v2";
 
     private final JdbcTemplate jdbc;
     private final ProgressSyncClient progressSyncClient;
     private final SimulationBankClient bankClient;
     private final boolean syncEnabled;
     private final boolean readFromProgress;
-    private final Set<UserBankScope> dirtyScopes = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Object> pending = new ConcurrentHashMap<>();
 
     @Autowired
     public SimulationProgressSyncService(
@@ -49,11 +49,11 @@ public class SimulationProgressSyncService {
         if (!syncEnabled || !readFromProgress || progressSyncClient == null || userId == null || bankVersion == null) {
             return false;
         }
-        return !dirtyScopes.contains(new UserBankScope(userId, bankVersion));
+        return !isDirty(userId, bankVersion);
     }
 
     public boolean isDirty(UUID userId, String bankVersion) {
-        return userId != null && bankVersion != null && dirtyScopes.contains(new UserBankScope(userId, bankVersion));
+        return userId != null && MP4.equals(bankVersion) && pending.containsKey(userId);
     }
 
     public void syncAttemptCompletedAfterCommit(SimulationLearningModel.Row row, Instant completedAt) {
@@ -61,10 +61,10 @@ public class SimulationProgressSyncService {
             return;
         }
         Instant occurredAt = completedAt != null ? completedAt : Instant.now();
-        UserBankScope scope = new UserBankScope(row.user, row.bank);
+        if (!MP4.equals(row.bank)) return;
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("eventId", UUID.randomUUID());
+        payload.put("eventId", row.id);
         payload.put("eventType", "SIMULATION_ATTEMPT_COMPLETED");
         payload.put("schemaVersion", 1);
         payload.put("source", "dts-practice");
@@ -80,7 +80,7 @@ public class SimulationProgressSyncService {
         payload.put("score", row.score);
         payload.put("occurredAt", occurredAt);
 
-        runAfterCommit(() -> dispatchSingle(scope, payload));
+        runAfterCommit(() -> deliver(row.user, payload, new HashMap<>()));
     }
 
     public void syncBookmarkChangedAfterCommit(
@@ -95,7 +95,7 @@ public class SimulationProgressSyncService {
             return;
         }
         Instant occurredAt = updatedAt != null ? updatedAt : Instant.now();
-        UserBankScope scope = new UserBankScope(userId, bank.bankVersion());
+        if (!MP4.equals(bank.bankVersion())) return;
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("eventId", UUID.randomUUID());
@@ -114,98 +114,7 @@ public class SimulationProgressSyncService {
         payload.put("bookmarked", bookmarked);
         payload.put("occurredAt", occurredAt);
 
-        runAfterCommit(() -> dispatchSingle(scope, payload));
-    }
-
-    @Scheduled(fixedDelayString = "${simulation.progress-sync.reconcile-ms:60000}")
-    public void reconcileDirtyAndRecent() {
-        if (!syncEnabled || progressSyncClient == null || jdbc == null) {
-            return;
-        }
-        try {
-            Set<UserBankScope> toReconcile = new LinkedHashSet<>(dirtyScopes);
-
-            List<UserBankScope> recentScopes = jdbc.query("""
-                    SELECT DISTINCT user_id, bank_version FROM (
-                        SELECT user_id, bank_version
-                        FROM simulation_attempts
-                        WHERE status = 'COMPLETED'
-                          AND completed_at >= NOW() - INTERVAL '15 minutes'
-                        UNION
-                        SELECT user_id, bank_version
-                        FROM simulation_bookmarks
-                        WHERE updated_at >= NOW() - INTERVAL '15 minutes'
-                    ) recent
-                    """,
-                    (rs, rowNum) -> new UserBankScope(rs.getObject("user_id", UUID.class), rs.getString("bank_version")));
-            toReconcile.addAll(recentScopes);
-
-            if (toReconcile.isEmpty()) {
-                return;
-            }
-
-            Map<String, SimulationBank.Snapshot> bankCache = new HashMap<>();
-            for (UserBankScope scope : toReconcile) {
-                List<Map<String, Object>> items = aggregateScope(scope.userId(), scope.bankVersion(), bankCache);
-                if (items.isEmpty()) {
-                    dirtyScopes.remove(scope);
-                    continue;
-                }
-                if (sendBatches(items) == 0) {
-                    dirtyScopes.remove(scope);
-                } else {
-                    dirtyScopes.add(scope);
-                }
-            }
-        } catch (Exception ex) {
-            log.warn("Simulation progress reconciliation tick failed: {}", ex.getMessage());
-        }
-    }
-
-    public Map<String, Object> backfillAll() {
-        if (progressSyncClient == null || jdbc == null) {
-            return Map.of("totalScopes", 0, "totalRows", 0, "failedBatches", 0);
-        }
-        List<UserBankScope> scopes = jdbc.query("""
-                SELECT DISTINCT user_id, bank_version FROM (
-                    SELECT user_id, bank_version FROM simulation_attempts WHERE status = 'COMPLETED'
-                    UNION
-                    SELECT user_id, bank_version FROM simulation_bookmarks
-                ) all_scopes
-                ORDER BY bank_version, user_id
-                """,
-                (rs, rowNum) -> new UserBankScope(rs.getObject("user_id", UUID.class), rs.getString("bank_version")));
-
-        Map<String, SimulationBank.Snapshot> bankCache = new HashMap<>();
-        int totalRows = 0;
-        int failedBatches = 0;
-
-        for (UserBankScope scope : scopes) {
-            List<Map<String, Object>> items = aggregateScope(scope.userId(), scope.bankVersion(), bankCache);
-            totalRows += items.size();
-            int failed = sendBatches(items);
-            failedBatches += failed;
-            if (failed == 0) {
-                dirtyScopes.remove(scope);
-            } else {
-                dirtyScopes.add(scope);
-            }
-        }
-
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("totalScopes", scopes.size());
-        summary.put("totalRows", totalRows);
-        summary.put("failedBatches", failedBatches);
-        summary.put("completedAt", Instant.now());
-        log.info("Simulation progress backfill finished: {}", summary);
-        return summary;
-    }
-
-    private void dispatchSingle(UserBankScope scope, Map<String, Object> payload) {
-        boolean ok = progressSyncClient.pushSimulationProgress(payload);
-        if (!ok) {
-            dirtyScopes.add(scope);
-        }
+        runAfterCommit(() -> deliver(userId, payload, new HashMap<>()));
     }
 
     private static void runAfterCommit(Runnable task) {
@@ -221,99 +130,142 @@ public class SimulationProgressSyncService {
         }
     }
 
-    private List<Map<String, Object>> aggregateScope(
-            UUID userId,
-            String bankVersion,
-            Map<String, SimulationBank.Snapshot> bankCache
-    ) {
-        Map<UUID, AggregateRow> byScenario = new LinkedHashMap<>();
+    // The regular job repairs recent writes. The startup/hourly sweep also covers pre-V10
+    // attempts, and the case where removal of the last bookmark left no local row at all.
+    @Scheduled(fixedDelayString = "${simulation.progress-sync.reconcile-ms:60000}")
+    public void reconcileDirtyAndRecent() {
+        if (syncEnabled && jdbc != null && progressSyncClient != null) reconcile(false);
+    }
 
-        jdbc.query("""
-                SELECT scenario_id,
-                       MAX(scenario_number) AS scenario_number,
-                       MAX(chapter_id) AS chapter_id,
-                       (ARRAY_AGG(scoring_version ORDER BY completed_at DESC, attempt_sequence DESC))[1] AS scoring_version,
-                       (ARRAY_AGG(manifest_sha256 ORDER BY completed_at DESC, attempt_sequence DESC))[1] AS manifest_sha256,
-                       (ARRAY_AGG(license_class ORDER BY completed_at DESC, attempt_sequence DESC))[1] AS last_license_class,
-                       MAX(score) AS best_score,
-                       COUNT(*)::integer AS completed_count,
-                       MAX(completed_at) AS last_studied_at
-                FROM simulation_attempts
-                WHERE user_id = ?
-                  AND bank_version = ?
-                  AND status = 'COMPLETED'
-                GROUP BY scenario_id
-                """,
-                rs -> {
-                    UUID scenarioId = rs.getObject("scenario_id", UUID.class);
-                    Timestamp studiedTs = rs.getTimestamp("last_studied_at");
-                    AggregateRow row = new AggregateRow();
-                    row.scenarioId = scenarioId;
-                    row.scenarioNumber = rs.getInt("scenario_number");
-                    row.chapterId = rs.getInt("chapter_id");
-                    row.scoringVersion = rs.getString("scoring_version");
-                    row.manifestSha256 = rs.getString("manifest_sha256");
-                    row.lastLicenseClass = rs.getString("last_license_class");
-                    row.bestScore = rs.getObject("best_score") != null ? rs.getInt("best_score") : null;
-                    row.completedCount = rs.getInt("completed_count");
-                    row.lastStudiedAt = studiedTs != null ? studiedTs.toInstant() : null;
-                    byScenario.put(scenarioId, row);
-                },
-                userId, bankVersion);
+    @Scheduled(initialDelayString = "${simulation.progress-sync.initial-ms:30000}",
+               fixedDelayString = "${simulation.progress-sync.history-ms:3600000}")
+    public void recoverHistory() {
+        if (syncEnabled && jdbc != null && progressSyncClient != null) reconcile(true);
+    }
 
-        Map<UUID, Instant> bookmarks = new LinkedHashMap<>();
-        jdbc.query("""
-                SELECT scenario_id, updated_at
-                FROM simulation_bookmarks
-                WHERE user_id = ?
-                  AND bank_version = ?
-                """,
-                rs -> {
-                    Timestamp ts = rs.getTimestamp("updated_at");
-                    bookmarks.put(rs.getObject("scenario_id", UUID.class), ts != null ? ts.toInstant() : Instant.now());
-                },
-                userId, bankVersion);
+    public Map<String, Object> backfillAll() {
+        if (!syncEnabled || jdbc == null || progressSyncClient == null) {
+            throw new IllegalStateException("Simulation synchronization disabled");
+        }
+        return reconcile(true);
+    }
 
-        SimulationBank.Snapshot bank = null;
-        if (!bookmarks.isEmpty()) {
-            for (Map.Entry<UUID, Instant> entry : bookmarks.entrySet()) {
-                AggregateRow row = byScenario.get(entry.getKey());
-                if (row != null) {
-                    row.bookmarked = true;
-                    row.bookmarkedAt = entry.getValue();
-                    continue;
+    private Map<String, Object> reconcile(boolean history) {
+        Set<UUID> users = new LinkedHashSet<>(pending.keySet());
+        users.addAll(jdbc.queryForList("""
+                SELECT user_id FROM simulation_attempts
+                 WHERE bank_version=? AND status='COMPLETED'
+                   AND (? OR completed_at >= NOW() - INTERVAL '15 minutes')
+                UNION
+                SELECT user_id FROM simulation_bookmarks
+                 WHERE bank_version=? AND (? OR updated_at >= NOW() - INTERVAL '15 minutes')
+                """, UUID.class, MP4, history, MP4, history));
+        int failed = 0;
+        if (history) {
+            try {
+                UUID cursor = null;
+                while (true) {
+                    List<UUID> page = progressSyncClient.mp4MarkedUsers(cursor);
+                    users.addAll(page);
+                    if (page.size() < 200) break;
+                    UUID next = page.getLast();
+                    if (next.equals(cursor)) throw new IllegalStateException("Bookmark cursor stalled");
+                    cursor = next;
                 }
-                if (bank == null) {
-                    bank = loadBankSafe(bankVersion, bankCache);
-                }
-                if (bank != null) {
-                    SimulationBank.Scenario matched = bank.scenarios().stream()
-                            .filter(s -> s.scenarioId().equals(entry.getKey()))
-                            .findFirst()
-                            .orElse(null);
-                    if (matched != null) {
-                        AggregateRow bmRow = new AggregateRow();
-                        bmRow.scenarioId = matched.scenarioId();
-                        bmRow.scenarioNumber = matched.scenarioNumber();
-                        bmRow.chapterId = matched.chapterId();
-                        bmRow.scoringVersion = bank.scoringVersion();
-                        bmRow.manifestSha256 = bank.manifestSha256();
-                        bmRow.bookmarked = true;
-                        bmRow.bookmarkedAt = entry.getValue();
-                        byScenario.put(matched.scenarioId(), bmRow);
-                    }
-                }
+            } catch (RuntimeException ex) {
+                failed++;
+                log.warn("MP4 bookmark recovery incomplete ({})", ex.getClass().getSimpleName());
             }
         }
+        var banks = new HashMap<String, SimulationBank.Snapshot>();
+        int rows = 0;
+        for (UUID user : users) {
+            int result = deliver(user, null, banks);
+            if (result < 0) failed++;
+            else rows += result;
+        }
+        var summary = Map.<String, Object>of("bankVersion", MP4, "totalScopes", users.size(),
+                "totalRows", rows, "failedBatches", failed, "completedAt", Instant.now());
+        if (history || failed > 0) log.info("Simulation reconciliation: {}", summary);
+        return summary;
+    }
 
-        List<Map<String, Object>> result = new ArrayList<>(byScenario.size());
-        for (AggregateRow row : byScenario.values()) {
-            if (row.scenarioNumber < 1 || row.scenarioNumber > 120 || row.chapterId < 1 || row.chapterId > 6) {
-                continue;
+    private int deliver(UUID user, Map<String, Object> event, Map<String, SimulationBank.Snapshot> banks) {
+        Object generation = new Object();
+        pending.put(user, generation);
+        try {
+            var snapshot = snapshot(user, banks);
+            if (event != null) snapshot.put("event", event);
+            if (!progressSyncClient.pushMp4Snapshot(snapshot)) return -1;
+            // Do not clear a concurrent failure just because an older send succeeded.
+            pending.remove(user, generation);
+            return (Integer) snapshot.get("size");
+        } catch (RuntimeException ex) {
+            log.warn("MP4 v2 synchronization pending ({})", ex.getClass().getSimpleName());
+            return -1;
+        }
+    }
+
+    // One statement = one PostgreSQL MVCC snapshot, including the absence of bookmarks.
+    // Use the Practice DB clock (microseconds), never the order of HTTP delivery.
+    private Map<String, Object> snapshot(UUID user, Map<String, SimulationBank.Snapshot> banks) {
+        List<AggregateRow> rows = new ArrayList<>();
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("userId", user);
+        snapshot.put("bankVersion", MP4);
+        jdbc.query("""
+                WITH learned AS (
+                    SELECT scenario_id, max(scenario_number) AS num, max(chapter_id) AS chapter,
+                      (array_agg(scoring_version ORDER BY completed_at DESC, attempt_sequence DESC))[1] AS scoring,
+                      (array_agg(manifest_sha256 ORDER BY completed_at DESC, attempt_sequence DESC))[1] AS manifest,
+                      (array_agg(license_class ORDER BY completed_at DESC, attempt_sequence DESC))[1] AS license,
+                      max(score) AS best, count(*)::integer AS attempts, max(completed_at) AS studied
+                    FROM simulation_attempts
+                    WHERE user_id=? AND bank_version=? AND status='COMPLETED'
+                    GROUP BY scenario_id
+                ), marked AS (
+                    SELECT scenario_id, updated_at FROM simulation_bookmarks WHERE user_id=? AND bank_version=?
+                ), combined AS (
+                    SELECT * FROM learned FULL JOIN marked USING (scenario_id)
+                )
+                SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS revision, combined.*
+                FROM (VALUES (1)) anchor(n) LEFT JOIN combined ON true
+                ORDER BY scenario_id
+                """, rs -> {
+                    snapshot.put("revision", rs.getLong("revision"));
+                    UUID id = rs.getObject("scenario_id", UUID.class);
+                    if (id == null) return;
+                    var row = new AggregateRow();
+                    row.scenarioId = id;
+                    row.scenarioNumber = rs.getInt("num");
+                    row.chapterId = rs.getInt("chapter");
+                    row.scoringVersion = rs.getString("scoring");
+                    row.manifestSha256 = rs.getString("manifest");
+                    row.lastLicenseClass = rs.getString("license");
+                    row.bestScore = rs.getObject("best", Integer.class);
+                    row.completedCount = rs.getInt("attempts");
+                    Timestamp studied = rs.getTimestamp("studied");
+                    row.lastStudiedAt = studied == null ? null : studied.toInstant();
+                    Timestamp mark = rs.getTimestamp("updated_at");
+                    row.bookmarked = mark != null;
+                    row.bookmarkedAt = mark == null ? null : mark.toInstant();
+                    rows.add(row);
+                }, user, MP4, user, MP4);
+        if (!snapshot.containsKey("revision")) throw new IllegalStateException("Incomplete MP4 read");
+        List<Map<String, Object>> items = new ArrayList<>(rows.size());
+        for (var row : rows) {
+            if (row.completedCount == 0) {
+                var bank = banks.computeIfAbsent(MP4, bankClient::load);
+                if (!MP4.equals(bank.bankVersion())) throw new IllegalStateException("Unexpected bank");
+                var scenario = SimulationBank.scenario(bank, row.scenarioId);
+                row.scenarioNumber = scenario.scenarioNumber();
+                row.chapterId = scenario.chapterId();
+                row.manifestSha256 = bank.manifestSha256();
+                row.scoringVersion = bank.scoringVersion();
             }
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("userId", userId);
-            item.put("bankVersion", bankVersion);
+            item.put("userId", user);
+            item.put("bankVersion", MP4);
             item.put("scenarioId", row.scenarioId);
             item.put("scenarioNumber", row.scenarioNumber);
             item.put("chapterId", row.chapterId);
@@ -325,41 +277,12 @@ public class SimulationProgressSyncService {
             item.put("bookmarked", row.bookmarked);
             item.put("bookmarkedAt", row.bookmarkedAt);
             item.put("lastStudiedAt", row.lastStudiedAt);
-            result.add(item);
+            items.add(item);
         }
-        return result;
+        snapshot.put("size", items.size());
+        snapshot.put("items", items);
+        return snapshot;
     }
-
-    private SimulationBank.Snapshot loadBankSafe(String bankVersion, Map<String, SimulationBank.Snapshot> cache) {
-        if (cache.containsKey(bankVersion)) {
-            return cache.get(bankVersion);
-        }
-        if (bankClient == null) {
-            return null;
-        }
-        try {
-            SimulationBank.Snapshot snapshot = bankClient.load(bankVersion);
-            cache.put(bankVersion, snapshot);
-            return snapshot;
-        } catch (Exception ex) {
-            log.warn("Could not load simulation bank {} for bookmark backfill metadata: {}", bankVersion, ex.getMessage());
-            cache.put(bankVersion, null);
-            return null;
-        }
-    }
-
-    private int sendBatches(List<Map<String, Object>> items) {
-        int failed = 0;
-        for (int i = 0; i < items.size(); i += BACKFILL_BATCH_SIZE) {
-            List<Map<String, Object>> batch = items.subList(i, Math.min(items.size(), i + BACKFILL_BATCH_SIZE));
-            if (!progressSyncClient.pushSimulationBackfill(batch)) {
-                failed++;
-            }
-        }
-        return failed;
-    }
-
-    private record UserBankScope(UUID userId, String bankVersion) {}
 
     private static final class AggregateRow {
         UUID scenarioId;

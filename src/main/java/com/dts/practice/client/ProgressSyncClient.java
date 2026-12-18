@@ -131,39 +131,34 @@ public class ProgressSyncClient {
                 studiedAt != null ? studiedAt : Instant.now(), selectedAnswer, isCorrect));
     }
 
-    public boolean pushSimulationProgress(Map<String, Object> payload) {
+    private static final String MP4_PATH = "/internal/v1/practice/simulation-progress/mp4-v2";
+
+    public boolean pushMp4Snapshot(Map<String, Object> snapshot) {
         if (progressClient == null) return false;
         try {
-            progressClient.post()
-                    .uri("/internal/v1/practice/simulation-progress")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header("X-DTS-Internal-Key", internalKey)
-                    .body(payload)
-                    .retrieve()
-                    .toBodilessEntity();
-            return true;
+            ApiResponseDto<Map<String, Boolean>> response = progressClient.post()
+                    .uri(MP4_PATH).contentType(MediaType.APPLICATION_JSON)
+                    .header("X-DTS-Internal-Key", internalKey).body(snapshot)
+                    .retrieve().body(new ParameterizedTypeReference<>() {});
+            return response != null && Boolean.TRUE.equals(response.success()) && response.data() != null
+                    && Boolean.TRUE.equals(response.data().get("accepted"));
         } catch (Exception ex) {
-            log.warn("Could not push simulation progress to dts-progress: {}", ex.getMessage());
+            log.warn("MP4 v2 snapshot delivery failed ({})", ex.getClass().getSimpleName());
             return false;
         }
     }
 
-    public boolean pushSimulationBackfill(List<Map<String, Object>> items) {
-        if (progressClient == null) return false;
-        if (items == null || items.isEmpty()) return true;
-        try {
-            progressClient.post()
-                    .uri("/internal/v1/practice/simulation-progress/backfill")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .header("X-DTS-Internal-Key", internalKey)
-                    .body(Map.of("items", items))
-                    .retrieve()
-                    .toBodilessEntity();
-            return true;
-        } catch (Exception ex) {
-            log.warn("Could not backfill {} simulation progress items to dts-progress: {}", items.size(), ex.getMessage());
-            return false;
+    public List<UUID> mp4MarkedUsers(UUID after) {
+        if (progressClient == null) throw new IllegalStateException("Progress not configured");
+        ApiResponseDto<List<UUID>> response = progressClient.get()
+                .uri(builder -> builder.path(MP4_PATH + "/marked-users")
+                        .queryParamIfPresent("after", Optional.ofNullable(after)).build())
+                .header("X-DTS-Internal-Key", internalKey)
+                .retrieve().body(new ParameterizedTypeReference<>() {});
+        if (response == null || !Boolean.TRUE.equals(response.success()) || response.data() == null) {
+            throw new IllegalStateException("Missing MP4 bookmark scopes");
         }
+        return response.data();
     }
 
     public Optional<List<SimulationProgressItemDto>> getSimulationProgress(UUID userId, String bankVersion) {
