@@ -532,7 +532,7 @@ public class ExamService {
 
         validateAnswerOption(question, request.selectedAnswer());
 
-        Instant answeredAt = Instant.now();
+        Instant answeredAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         if ("PRACTICE".equals(exam.getMode())
                 && TheoryBankScoringPolicy.usesModernExamMatrix(exam.getBankVersion())) {
             wrongQuestionProgressService.recordPracticeAnswer(
@@ -584,23 +584,8 @@ public class ExamService {
                 List<ExamAnswer> previous =
                         examAnswerRepository.findByExamIdOrderByQuestionId(examId);
 
-                ExamResultResponse result =
-                        buildResultResponse(exam, previous);
-
-                examProgressReceiptService.record(
-                        exam,
-                        previous,
-                        result.passed()
-                );
-                practiceResultEventPublisher.publishExamResult(
-                        exam,
-                        result.passed()
-                );
-                learningProgressEventPublisher.publishTheoryExamAttempt(
-                        exam,
-                        previous
-                );
-                return result;
+                // A retry after a lost response is a read. The first commit owns delivery.
+                return buildResultResponse(exam, previous);
         }
 
         if (exam.getStatus() == ExamStatus.PAUSED) {

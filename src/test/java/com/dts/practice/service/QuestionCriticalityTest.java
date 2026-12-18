@@ -18,6 +18,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.*;
+import org.mockito.ArgumentCaptor;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -74,7 +76,8 @@ class QuestionCriticalityTest {
         MockRestServiceServer server = MockRestServiceServer.bindTo(local).build();
         RestClient.Builder builder = mock(RestClient.Builder.class, RETURNS_SELF);
         when(builder.build()).thenReturn(local.build());
-        var receipts = new ExamProgressReceiptService(null, null, questions, builder,
+        var delivery = mock(TheoryProgressDelivery.class);
+        var receipts = new ExamProgressReceiptService(null, null, questions, builder, delivery,
                 "http://progress.test", "unit-test");
         Exam exam = Exam.builder().id(UUID.randomUUID()).examType("A1").userId(user)
                 .criticalQuestionId(criticalId).bankVersion(bank).mode("EXAM")
@@ -87,13 +90,52 @@ class QuestionCriticalityTest {
         when(questions.findAllById(List.of(632))).thenReturn(List.of(question()));
         server.expect(requestTo("http://progress.test/internal/v1/practice/exam-results"))
                 .andRespond(withSuccess());
-        server.expect(requestTo("http://progress.test/internal/v1/practice/question-progress"))
-                .andExpect(jsonPath("$.licenseClass").value("A1"))
-                .andExpect(jsonPath("$.questionId").value(632))
-                .andExpect(jsonPath("$.critical").value(expected))
-                .andExpect(jsonPath("$.needsReview").value(true))
-                .andRespond(withSuccess());
         receipts.record(exam, List.of(answer), !expected);
         server.verify();
+        ArgumentCaptor<TheoryProgressEvent> payload = ArgumentCaptor.captor();
+        verify(delivery).enqueue(payload.capture());
+        var event = payload.getValue().payload();
+        assertEquals("A1", event.get("licenseClass"));
+        assertEquals(632, event.get("questionId"));
+        assertEquals(expected, event.get("critical"));
+        assertEquals(true, event.get("needsReview"));
+        assertEquals("D", event.get("examWrongAnswer"));
+        assertFalse(event.containsKey("selectedAnswer"));
+        assertEquals(now.toEpochMilli(), event.get("eventSequence"));
+    }
+
+    @Test
+    void finishingPracticeDoesNotQueueAnAlreadyCheckedAnswerTwice() {
+        var delivery = mock(TheoryProgressDelivery.class);
+        var receipts = new ExamProgressReceiptService(null, null, questions, null, delivery, null, null);
+        var exam = Exam.builder().id(UUID.randomUUID()).userId(user).examType("A1")
+                .mode("PRACTICE").bankVersion(BANK).startedAt(now.minusSeconds(30))
+                .completedAt(now).totalQuestions(25).correctCount(0).wrongCount(25)
+                .status(ExamStatus.COMPLETED).build();
+        var answer = ExamAnswer.builder().questionId(632).selectedAnswer("D").isCorrect(false).build();
+        receipts.record(exam, List.of(answer), false);
+        verifyNoInteractions(delivery);
+    }
+
+    @Test
+    void timeoutKeepsOneStableIdPerWrongQuestionAndSkipsUnanswered() {
+        var delivery = mock(TheoryProgressDelivery.class);
+        var receipts = new ExamProgressReceiptService(null, null, questions, null, delivery, null, null);
+        var exam = Exam.builder().id(UUID.randomUUID()).userId(user).examType("B")
+                .mode("EXAM").bankVersion(BANK).startedAt(now.minusSeconds(1200))
+                .completedAt(now).totalQuestions(30).correctCount(0).wrongCount(30)
+                .status(ExamStatus.TIMEOUT).build();
+        var a = ExamAnswer.builder().questionId(632).selectedAnswer("D").isCorrect(false).build();
+        var b = ExamAnswer.builder().questionId(633).selectedAnswer("C").isCorrect(false).build();
+        var blank = ExamAnswer.builder().questionId(634).selectedAnswer(" ").isCorrect(false).build();
+        var another = question();
+        another.setId(633);
+        when(questions.findAllById(List.of(632,633))).thenReturn(List.of(question(), another));
+        for (int i = 0; i < 2; i++) receipts.record(exam, List.of(a, b, blank), false);
+        ArgumentCaptor<TheoryProgressEvent> events = ArgumentCaptor.captor();
+        verify(delivery, times(4)).enqueue(events.capture());
+        var ids = events.getAllValues().stream().map(TheoryProgressEvent::id).toList();
+        assertNotEquals(ids.get(0), ids.get(1));
+        assertEquals(ids.subList(0,2), ids.subList(2,4));
     }
 }
