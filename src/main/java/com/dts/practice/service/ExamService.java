@@ -530,6 +530,16 @@ public class ExamService {
             throw BusinessException.notFound("Question not found");
         }
 
+        // The exam row is locked above. A lost response may be replayed, but an
+        // answer already revealed in guided practice must never be overwritten.
+        if ("PRACTICE".equals(exam.getMode()) && answer.getSelectedAnswer() != null) {
+            if (!answer.getSelectedAnswer().equals(request.selectedAnswer())) {
+                throw BusinessException.of("PRACTICE_ANSWER_LOCKED",
+                        "Câu này đã được kiểm tra. Hãy làm lại đề để chọn đáp án khác.",
+                        HttpStatus.CONFLICT);
+            }
+            return practiceFeedback(answer, question);
+        }
         validateAnswerOption(question, request.selectedAnswer());
 
         Instant answeredAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
@@ -549,14 +559,7 @@ public class ExamService {
         examAnswerRepository.save(answer);
 
         if ("PRACTICE".equals(exam.getMode())) {
-            return new SubmitAnswerResponse(
-                    "answered",
-                    answer.getIsCorrect(),
-                    question.getCorrectAnswer(),
-                    question.getExplanation() != null
-                            ? question.getExplanation()
-                            : ""
-            );
+            return practiceFeedback(answer, question);
         }
 
         return new SubmitAnswerResponse(
@@ -565,6 +568,13 @@ public class ExamService {
                 null,
                 null
         );
+    }
+
+    private static SubmitAnswerResponse practiceFeedback(ExamAnswer answer, Question question) {
+        boolean correct = answer.getIsCorrect() != null ? answer.getIsCorrect()
+                : answer.getSelectedAnswer().equals(question.getCorrectAnswer());
+        return new SubmitAnswerResponse("answered", correct, question.getCorrectAnswer(),
+                question.getExplanation() != null ? question.getExplanation() : "");
     }
 
     // ==================== FINISH EXAM ====================

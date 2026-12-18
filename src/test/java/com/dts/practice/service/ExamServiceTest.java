@@ -595,6 +595,51 @@ class ExamServiceTest {
     }
 
     @Test
+    void practiceFeedbackIsFinalAndLostResponseIsSafeToReplay() {
+        exam.setMode("PRACTICE");
+        var answer = stubAnswerForChange();
+        var first = examService.submitAnswer(exam.getId(), userDetails.userId(), new SubmitAnswerRequest("1", "A"));
+        var time = answer.getAnsweredAt();
+        assertFalse(first.isCorrect());
+        assertEquals(first, examService.submitAnswer(exam.getId(), userDetails.userId(), new SubmitAnswerRequest("1", "A")));
+        var error = assertThrows(BusinessException.class, () ->
+                examService.submitAnswer(exam.getId(), userDetails.userId(), new SubmitAnswerRequest("1", "B")));
+        assertEquals("PRACTICE_ANSWER_LOCKED", error.getErrorCode());
+        assertEquals("A", answer.getSelectedAnswer());
+        assertFalse(answer.getIsCorrect());
+        assertEquals(time, answer.getAnsweredAt());
+        verify(examAnswerRepository, times(1)).save(answer);
+        verify(wrongQuestionProgressService, times(1)).recordPracticeAnswer(any(), any(), any(), any());
+    }
+
+    @Test
+    void timedExamStillAllowsChangesWithoutRevealingAnswers() {
+        exam.setMode("EXAM");
+        var answer = stubAnswerForChange();
+        for (var label : List.of("A", "B")) {
+            var result = examService.submitAnswer(exam.getId(), userDetails.userId(), new SubmitAnswerRequest("1", label));
+            assertNull(result.correctAnswer());
+            assertNull(result.explanation());
+            assertNull(result.isCorrect());
+        }
+        assertEquals("B", answer.getSelectedAnswer());
+        assertTrue(answer.getIsCorrect());
+        verify(examAnswerRepository, times(2)).save(answer);
+        verifyNoInteractions(wrongQuestionProgressService);
+    }
+
+    private ExamAnswer stubAnswerForChange() {
+        when(examRepository.findByIdAndUserIdForUpdate(exam.getId(), userDetails.userId()))
+                .thenReturn(Optional.of(exam));
+        var answer = ExamAnswer.builder().questionId(1).build();
+        when(examAnswerRepository.findByExamIdOrderByQuestionId(exam.getId())).thenReturn(List.of(answer));
+        var q = question(1, 1, true);
+        q.setCorrectAnswer("B");
+        when(questionRepository.findById(1)).thenReturn(Optional.of(q));
+        return answer;
+    }
+
+    @Test
     void testSubmitAnswerRejectsInvalidOption() {
         when(examRepository.findByIdAndUserIdForUpdate(
                 exam.getId(), userDetails.userId()
