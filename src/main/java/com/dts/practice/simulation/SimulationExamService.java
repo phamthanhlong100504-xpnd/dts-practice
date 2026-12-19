@@ -179,7 +179,8 @@ public class SimulationExamService {
                 frames.stream().map(f->new ResultItem(f.position,f.score,5)).toList(),r.preset);
         repo.result(r,result);repo.save(r);
         if(learningProgressPublisher!=null) {
-            String sessionPrefix = r.id.toString().substring(0, 8);
+            String sessionPrefix = SimulationProgressSyncService.MP4.equals(r.bank)
+                    ? r.id.toString() : r.id.toString().substring(0, 8);
             var items = frames.stream().map(f -> {
                 int scNum = f.snapshot != null ? f.snapshot.scenarioNumber() : f.position;
                 Integer scoreVal = f.score;

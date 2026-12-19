@@ -103,7 +103,7 @@ public class SimulationLearningService {
             position(r,request.mediaTimeMs(),clock.now(),true);
             r.responseMs=request.mediaTimeMs();r.responseEvent=request.eventId();r.lastMs=Math.max(r.lastMs,request.mediaTimeMs());r.lastObserved=clock.now();
             int score=score(r.snapshot.scoringTimeline(),r.responseMs);
-            if(learningProgressPublisher!=null) {
+            if(learningProgressPublisher!=null && !SimulationProgressSyncService.MP4.equals(r.bank)) {
                 int scNum = r.snapshot != null ? r.snapshot.scenarioNumber() : r.number;
                 learningProgressPublisher.publishSimulationPractice(r.id, r.user, r.license, r.bank, scNum, score, r.responseMs, r.duration, clock.now());
             }
@@ -118,6 +118,10 @@ public class SimulationLearningService {
                 throw conflict("SIMULATION_VIDEO_NOT_FINISHED","Video playback has not reached its end");
             r.lastMs=request.mediaTimeMs();r.lastObserved=now;r.status="COMPLETED";r.score=score(r.snapshot.scoringTimeline(),r.responseMs);r.completed=now;
             repo.cursorComplete(r,now);
+            if (learningProgressPublisher != null && SimulationProgressSyncService.MP4.equals(r.bank)) {
+                learningProgressPublisher.publishSimulationPractice(r.id, r.user, r.license, r.bank,
+                        r.number, r.score, r.responseMs, r.duration, now);
+            }
             if(progressSyncService!=null) {
                 progressSyncService.syncAttemptCompletedAfterCommit(r, now);
             }

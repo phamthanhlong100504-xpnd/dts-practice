@@ -11,6 +11,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.*;
@@ -21,6 +23,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class LearningProgressEventPublisher {
 
+    private static final String MP4 = "dts-simulation-120-mp4-v2";
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final QuestionRepository questionRepository;
     private final ObjectMapper objectMapper;
@@ -153,12 +156,15 @@ public class LearningProgressEventPublisher {
         try {
             long epoch = answeredAt != null ? answeredAt.getEpochSecond() : Instant.now().getEpochSecond();
             String userPrefix = userId.toString().substring(0, 8);
-            String outcome = score > 0 ? "CORRECT" : "INCORRECT";
+            boolean v2 = MP4.equals(bankVersion);
+            boolean missed = v2 && firstResponseMs == null;
+            String outcome = missed ? "UNANSWERED" : (score > 0 ? "CORRECT" : "INCORRECT");
 
             ExamAttemptSubmittedKafkaEvent.Item item = ExamAttemptSubmittedKafkaEvent.Item.builder()
-                    .sourceOutcomeKey("sim-practice-" + userPrefix + "-scenario-" + scenarioNumber + "-" + epoch)
+                    .sourceOutcomeKey(v2 ? "sim-practice-" + attemptId + "-scenario-" + scenarioNumber
+                            : "sim-practice-" + userPrefix + "-scenario-" + scenarioNumber + "-" + epoch)
                     .scenarioNumber(scenarioNumber)
-                    .score(score)
+                    .score(missed ? null : score)
                     .firstResponseMs(firstResponseMs)
                     .durationMs(durationMs)
                     .outcome(outcome)
@@ -186,8 +192,31 @@ public class LearningProgressEventPublisher {
     }
 
     private void sendEvent(ExamAttemptSubmittedKafkaEvent event, UUID userId) {
+        if (MP4.equals(event.getBankVersion()) && "SIMULATION".equals(event.getActivityType())) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()
+                    && TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override public void afterCommit() { dispatch(event, userId); }
+                });
+                return;
+            }
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                log.warn("No synchronization for simulation event {}", event.getEventId());
+                return;
+            }
+        }
+        dispatch(event, userId);
+    }
+
+    private void dispatch(ExamAttemptSubmittedKafkaEvent event, UUID userId) {
         try {
             String json = objectMapper.writeValueAsString(event);
+            if (MP4.equals(event.getBankVersion()) && "SIMULATION".equals(event.getActivityType())) {
+                kafkaTemplate.send(topic, userId.toString(), json).whenComplete((result, error) -> {
+                    if (error != null) log.error("Simulation delivery failed for {}", event.getSessionId(), error);
+                });
+                return;
+            }
             kafkaTemplate.send(topic, userId.toString(), json);
             log.info("Đã gửi event sang Kafka topic={} (activityType={}, userId={}, sessionId={}, items={})",
                     topic, event.getActivityType(), userId, event.getSessionId(), event.getItems() != null ? event.getItems().size() : 0);
