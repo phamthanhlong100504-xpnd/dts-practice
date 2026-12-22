@@ -1,10 +1,10 @@
 package com.dts.practice.simulation;
 
-import com.dts.practice.simulation.SimulationExamModel.Policy;
-import com.dts.practice.simulation.SimulationExamModel.Result;
-import com.dts.practice.simulation.SimulationExamModel.ResultItem;
-import com.dts.practice.simulation.SimulationExamModel.Row;
-import com.dts.practice.simulation.SimulationExamModel.Scope;
+import com.dts.practice.simulation.model.SimulationExamModel.Policy;
+import com.dts.practice.simulation.model.SimulationExamModel.Result;
+import com.dts.practice.simulation.model.SimulationExamModel.ResultItem;
+import com.dts.practice.simulation.model.SimulationExamModel.Row;
+import com.dts.practice.simulation.model.SimulationExamModel.Scope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -26,6 +26,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import com.dts.practice.simulation.exception.SimulationExamFailure;
+import com.dts.practice.simulation.repository.SimulationExamRepository;
 
 class SimulationExamRepositoryTest {
 

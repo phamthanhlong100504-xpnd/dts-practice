@@ -8,6 +8,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
+import com.dts.practice.simulation.model.SimulationAttemptSnapshot;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.service.SimulationLicensePolicy;
 
 class SimulationBankContractTest {
     final ObjectMapper json=new ObjectMapper().findAndRegisterModules();

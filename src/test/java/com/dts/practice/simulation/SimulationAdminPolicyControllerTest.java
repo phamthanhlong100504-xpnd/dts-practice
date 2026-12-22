@@ -5,6 +5,9 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import com.dts.practice.simulation.controller.SimulationAdminPolicyController;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationExamRules;
 
 class SimulationAdminPolicyControllerTest {
     @Test void adminPoliciesAreRealPracticePoliciesAndRandomHasNoInventedChapterQuotas() {

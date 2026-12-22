@@ -8,7 +8,14 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-import static com.dts.practice.simulation.SimulationReviewModel.*;
+import static com.dts.practice.simulation.model.SimulationReviewModel.*;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.repository.SimulationReviewRepository;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationReviewService;
+import com.dts.practice.simulation.service.SimulationThumbnailBatch;
+import com.dts.practice.simulation.service.SimulationThumbnailClient;
 
 class SimulationReviewServiceTest {
     final SimulationBank.Snapshot bank = SimulationFixtures.published().snapshot();

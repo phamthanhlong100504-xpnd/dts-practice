@@ -9,6 +9,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
+import com.dts.practice.simulation.model.SimulationBank;
 
 final class SimulationFixtures {
     static final String SECRET=Base64.getEncoder().encodeToString("simulation-practice-fixture-only-0123456789012345678901234567890123456789".getBytes(StandardCharsets.UTF_8));

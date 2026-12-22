@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationLicenseCapabilities;
 
 class SimulationLicenseCapabilitiesTest {
     @Test void publishedBankDoesNotAdvertiseLearningUntilLearningApisAreEnabled() {

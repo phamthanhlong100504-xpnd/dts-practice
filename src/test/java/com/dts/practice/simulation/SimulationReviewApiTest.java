@@ -20,6 +20,12 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import com.dts.practice.simulation.controller.SimulationReviewController;
+import com.dts.practice.simulation.exception.SimulationFailure;
+import com.dts.practice.simulation.exception.SimulationReviewAdvice;
+import com.dts.practice.simulation.service.SimulationLearningRules;
+import com.dts.practice.simulation.service.SimulationReplayService;
+import com.dts.practice.simulation.service.SimulationReviewService;
 
 @WebMvcTest
 @ContextConfiguration(classes={SecurityConfig.class, JwtValidationFilter.class, GlobalExceptionHandler.class,

@@ -8,8 +8,16 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-import static com.dts.practice.simulation.SimulationBookmarkModel.*;
-import static com.dts.practice.simulation.SimulationReviewModel.CompletedStats;
+import static com.dts.practice.simulation.model.SimulationBookmarkModel.*;
+import static com.dts.practice.simulation.model.SimulationReviewModel.CompletedStats;
+import com.dts.practice.simulation.exception.SimulationFailure;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.repository.SimulationReviewRepository;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationBookmarkService;
+import com.dts.practice.simulation.service.SimulationThumbnailBatch;
+import com.dts.practice.simulation.service.SimulationThumbnailClient;
 
 class SimulationBookmarkServiceTest {
     final SimulationBank.Snapshot bank = SimulationFixtures.published().snapshot();

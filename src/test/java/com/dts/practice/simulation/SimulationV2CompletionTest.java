@@ -6,6 +6,13 @@ import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.mockito.Mockito.*;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.model.SimulationLearningModel;
+import com.dts.practice.simulation.repository.SimulationLearningRepository;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.service.SimulationLearningClock;
+import com.dts.practice.simulation.service.SimulationLearningService;
+import com.dts.practice.simulation.service.SimulationProgressSyncService;
 
 class SimulationV2CompletionTest {
     @ParameterizedTest

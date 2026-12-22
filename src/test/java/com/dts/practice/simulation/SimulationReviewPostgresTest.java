@@ -26,8 +26,22 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-import static com.dts.practice.simulation.SimulationLearningModel.*;
-import static com.dts.practice.simulation.SimulationReviewModel.*;
+import static com.dts.practice.simulation.model.SimulationLearningModel.*;
+import static com.dts.practice.simulation.model.SimulationReviewModel.*;
+import com.dts.practice.simulation.exception.SimulationFailure;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.repository.SimulationLearningRepository;
+import com.dts.practice.simulation.repository.SimulationReviewRepository;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationLearningClock;
+import com.dts.practice.simulation.service.SimulationLearningReads;
+import com.dts.practice.simulation.service.SimulationLearningService;
+import com.dts.practice.simulation.service.SimulationPlaybackClient;
+import com.dts.practice.simulation.service.SimulationReplayService;
+import com.dts.practice.simulation.service.SimulationReviewService;
+import com.dts.practice.simulation.service.SimulationThumbnailBatch;
+import com.dts.practice.simulation.service.SimulationThumbnailClient;
 
 @Testcontainers
 class SimulationReviewPostgresTest {

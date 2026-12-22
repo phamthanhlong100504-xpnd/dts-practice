@@ -18,6 +18,11 @@ import java.util.stream.Stream;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import com.dts.practice.simulation.controller.SimulationExamShortcutsController;
+import com.dts.practice.simulation.controller.SimulationLearningShortcutsController;
+import com.dts.practice.simulation.exception.SimulationShortcutAdvice;
+import com.dts.practice.simulation.exception.SimulationShortcutFailure;
+import com.dts.practice.simulation.service.SimulationShortcutService;
 @WebMvcTest
 @ContextConfiguration(classes={SecurityConfig.class,JwtValidationFilter.class,GlobalExceptionHandler.class,SimulationLearningShortcutsController.class,SimulationExamShortcutsController.class,SimulationShortcutAdvice.class})
 @Import(SimulationShortcutApiTest.Props.class)

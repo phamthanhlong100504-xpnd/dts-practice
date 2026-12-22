@@ -15,6 +15,8 @@ import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import com.dts.practice.simulation.repository.SimulationExamRepository;
+import com.dts.practice.simulation.service.SimulationExamSessionCleanupScheduler;
 
 @ExtendWith(MockitoExtension.class)
 class SimulationExamSessionCleanupSchedulerTest {

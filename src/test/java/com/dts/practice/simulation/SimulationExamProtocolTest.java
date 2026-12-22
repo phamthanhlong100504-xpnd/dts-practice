@@ -12,7 +12,13 @@ import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
-import static com.dts.practice.simulation.SimulationExamModel.*;
+import static com.dts.practice.simulation.model.SimulationExamModel.*;
+import com.dts.practice.simulation.exception.SimulationExamFailure;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.security.SimulationExamTickets;
+import com.dts.practice.simulation.security.SimulationTokens;
+import com.dts.practice.simulation.service.SimulationExamMediaClient;
 
 class SimulationExamProtocolTest {
     final ObjectMapper json=new ObjectMapper().findAndRegisterModules();

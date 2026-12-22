@@ -4,7 +4,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.*;
-import static com.dts.practice.simulation.SimulationLearningModel.*;
+import static com.dts.practice.simulation.model.SimulationLearningModel.*;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.service.SimulationLearningRules;
 
 class SimulationLearningRulesTest {
     final SimulationBank.Timeline timeline=new SimulationBank.Timeline(10000,11000,12000,13000,14000,15000);

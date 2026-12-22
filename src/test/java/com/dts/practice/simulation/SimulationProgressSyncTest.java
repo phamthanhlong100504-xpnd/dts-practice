@@ -13,6 +13,11 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import com.dts.practice.simulation.model.SimulationLearningModel;
+import com.dts.practice.simulation.repository.SimulationLearningRepository;
+import com.dts.practice.simulation.repository.SimulationReviewRepository;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationProgressSyncService;
 
 class SimulationProgressSyncTest {
 

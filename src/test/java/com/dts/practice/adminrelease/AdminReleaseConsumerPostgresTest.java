@@ -1,7 +1,7 @@
 package com.dts.practice.adminrelease;
 
 import static org.junit.jupiter.api.Assertions.*;
-import com.dts.practice.simulation.SimulationBank;
+import com.dts.practice.simulation.model.SimulationBank;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

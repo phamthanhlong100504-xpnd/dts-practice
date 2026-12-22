@@ -3,7 +3,7 @@ package com.dts.practice.controller;
 import com.dts.practice.dto.response.ApiResponse;
 import com.dts.practice.dto.response.LicenseCatalogItemResponse;
 import com.dts.practice.service.LicenseCatalogService;
-import com.dts.practice.simulation.SimulationLicenseCapabilities;
+import com.dts.practice.simulation.service.SimulationLicenseCapabilities;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;

@@ -3,6 +3,9 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.*;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.service.SimulationLearningRules;
+import com.dts.practice.simulation.service.SimulationShortcutRules;
 class SimulationShortcutRulesTest {
     @ParameterizedTest @CsvSource({"10000,10000,VIDEO_TOO_SHORT","9999,20000,VIDEO_TOO_SHORT","60000,9999,SCORING_BEFORE_INTRO_END","60000,0,SCORING_BEFORE_INTRO_END"})
     void cannotLoseScoringOpportunity(int duration,int first,String reason){var c=SimulationShortcutRules.intro(duration,first,true,true,false,null,0);assertFalse(c.available());assertEquals(reason,c.reason());assertTrue(c.maxSafeTargetMs()<10000);}

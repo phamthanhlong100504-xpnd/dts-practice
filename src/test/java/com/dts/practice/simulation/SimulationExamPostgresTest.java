@@ -21,7 +21,19 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-import static com.dts.practice.simulation.SimulationExamModel.*;
+import static com.dts.practice.simulation.model.SimulationExamModel.*;
+import com.dts.practice.simulation.exception.SimulationExamFailure;
+import com.dts.practice.simulation.exception.SimulationFailure;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.repository.SimulationExamRepository;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.security.SimulationExamAccess;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationExamMediaClient;
+import com.dts.practice.simulation.service.SimulationExamRules;
+import com.dts.practice.simulation.service.SimulationExamService;
+import com.dts.practice.simulation.service.SimulationLearningClock;
+import com.dts.practice.simulation.service.SimulationLearningRules;
 
 @Testcontainers
 class SimulationExamPostgresTest {

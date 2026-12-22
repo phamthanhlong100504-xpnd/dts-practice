@@ -14,6 +14,10 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationLearningProgressService;
 
 @ExtendWith(MockitoExtension.class)
 class SimulationLearningProgressServiceTest {

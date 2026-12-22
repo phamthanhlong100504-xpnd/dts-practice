@@ -13,6 +13,9 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.security.SimulationExamAccess;
+import com.dts.practice.simulation.security.SimulationTokens;
 
 class SimulationExamAccessTest {
     final SimulationTokens tokens=new SimulationTokens(SimulationFixtures.PROPS);

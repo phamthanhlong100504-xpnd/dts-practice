@@ -28,6 +28,15 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import com.dts.practice.simulation.controller.SimulationCatalogController;
+import com.dts.practice.simulation.exception.SimulationFailure;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.security.SimulationTokens;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationCatalogService;
+import com.dts.practice.simulation.service.SimulationLicenseCapabilities;
+import com.dts.practice.simulation.service.SimulationThumbnailClient;
 
 @WebMvcTest
 @ContextConfiguration(classes={SecurityConfig.class,JwtValidationFilter.class,GlobalExceptionHandler.class,SimulationCatalogController.class,

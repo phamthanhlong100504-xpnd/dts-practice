@@ -10,7 +10,24 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
-import static com.dts.practice.simulation.SimulationExamModel.*;
+import static com.dts.practice.simulation.model.SimulationExamModel.*;
+import com.dts.practice.simulation.exception.SimulationExamFailure;
+import com.dts.practice.simulation.exception.SimulationShortcutFailure;
+import com.dts.practice.simulation.model.SimulationBank;
+import com.dts.practice.simulation.model.SimulationPresets;
+import com.dts.practice.simulation.model.SimulationShortcutModel;
+import com.dts.practice.simulation.repository.SimulationExamRepository;
+import com.dts.practice.simulation.repository.SimulationLearningRepository;
+import com.dts.practice.simulation.repository.SimulationShortcutRepository;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.security.SimulationExamAccess;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationExamMediaClient;
+import com.dts.practice.simulation.service.SimulationExamRules;
+import com.dts.practice.simulation.service.SimulationExamService;
+import com.dts.practice.simulation.service.SimulationLearningClock;
+import com.dts.practice.simulation.service.SimulationShortcutRules;
+import com.dts.practice.simulation.service.SimulationShortcutService;
 
 /** Actual engine/shortcut services and clock; repositories are isolated in-memory Mockito fixtures.
  * PostgreSQL concurrency remains in SimulationShortcutRestartPostgresTest. */

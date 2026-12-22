@@ -8,7 +8,11 @@ import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
-import static com.dts.practice.simulation.SimulationLearningModel.*;
+import static com.dts.practice.simulation.model.SimulationLearningModel.*;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.security.SimulationTokens;
+import com.dts.practice.simulation.service.SimulationHttp;
+import com.dts.practice.simulation.service.SimulationPlaybackClient;
 
 class SimulationPlaybackProtocolTest {
     @Test void nativeMediaTicketUsesRealOwnedAttemptAndSeparateSigningDomain() throws Exception {

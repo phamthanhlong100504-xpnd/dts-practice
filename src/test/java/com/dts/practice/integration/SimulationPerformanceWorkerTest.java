@@ -1,6 +1,6 @@
 package com.dts.practice.integration;
 
-import com.dts.practice.simulation.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationBankClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.ResultSet;
 import java.util.*;

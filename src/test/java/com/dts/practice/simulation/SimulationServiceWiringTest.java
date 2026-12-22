@@ -9,6 +9,17 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import com.dts.practice.simulation.repository.SimulationExamRepository;
+import com.dts.practice.simulation.repository.SimulationLearningRepository;
+import com.dts.practice.simulation.security.SimulationAccess;
+import com.dts.practice.simulation.security.SimulationExamAccess;
+import com.dts.practice.simulation.service.SimulationBankClient;
+import com.dts.practice.simulation.service.SimulationExamMediaClient;
+import com.dts.practice.simulation.service.SimulationExamRules;
+import com.dts.practice.simulation.service.SimulationExamService;
+import com.dts.practice.simulation.service.SimulationLearningClock;
+import com.dts.practice.simulation.service.SimulationLearningService;
+import com.dts.practice.simulation.service.SimulationPlaybackClient;
 
 class SimulationServiceWiringTest {
 
